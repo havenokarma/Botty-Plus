@@ -19,6 +19,7 @@ void formatDeletionEstimate(double bytes,char* out,unsigned size) noexcept {
  else std::snprintf(out,size,"Estimated total: about %.0f-%.0f min. Actual time varies.",low,high);
 }
 const char* operationLabel(Operation op) noexcept {
+ if(op==Operation::releaseDetails)return "Release details";
  if(op==Operation::emulationHome)return "Add to PS5 Home";
  if(op==Operation::emulationConfigure)return "Game configuration";
  if(op==Operation::emulationLaunch)return "Play";
@@ -28,6 +29,7 @@ const char* operationLabel(Operation op) noexcept {
  switch(op){case Operation::importRemote:return "Import to PS5";case Operation::transfer:return "Move to another disk";case Operation::restoreOriginal:return "Restore uncompressed game";case Operation::removeOriginal:return "Delete uncompressed copy";case Operation::compress:return "Compress game";case Operation::cancelCompression:return "Cancel compression";case Operation::removeLibrary:return "Delete game";case Operation::removeTorrent:return "Delete torrent & files";case Operation::explore:return "Explore games";case Operation::search:return "Search games";case Operation::exploreGrab:case Operation::grab:return "Add game";case Operation::pause:return "Pause";case Operation::resume:return "Resume";case Operation::verify:return "Verify files";case Operation::add:return "Add magnet";case Operation::extract:return "Prepare game";case Operation::move:return "Move to Library";case Operation::remove:return "Delete extraction";case Operation::cancel:return "Cancel preparation";case Operation::dismiss:return "Remove from Activity";default:return "Actions";}
 }
 const char* actionPath(Operation op) noexcept {
+ if(op==Operation::releaseDetails)return "/api/release";
  if(op==Operation::emulationHome)return "/api/emulation/home";
  if(op==Operation::emulationLaunch||op==Operation::emulationConfigure)return "/api/emulation/launch";
  if(op==Operation::emulationGame)return "/api/emulation/import";
@@ -50,6 +52,7 @@ bool encodeCommand(const Command& cmd,char* out,std::size_t capacity,std::size_t
  else if(cmd.operation==Operation::explore){const auto sort=std::string_view(cmd.text.data());if(sort!="seeders"&&sort!="completed"&&sort!="newest")return false;append("\"sort\":");quote(sort);if(cmd.refresh)append(",\"refresh\":true");}
  else if(cmd.operation==Operation::search){if(!cmd.text[0]||std::string_view(cmd.text.data()).size()>200)return false;append("\"query\":");quote(cmd.text.data());}
  else if(cmd.operation==Operation::grab||cmd.operation==Operation::exploreGrab){if(std::string_view(cmd.id.data()).size()!=32)return false;append("\"id\":");quote(cmd.id.data());}
+ else if(cmd.operation==Operation::releaseDetails){if(std::string_view(cmd.id.data()).size()!=32)return false;append("\"id\":");quote(cmd.id.data());}
  else if(cmd.operation==Operation::add){if(!std::string_view(cmd.text.data()).starts_with("magnet:?"))return false;append("\"action\":\"add\",\"magnet\":");quote(cmd.text.data());}
  else {
   append("\"id\":");

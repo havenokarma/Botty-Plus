@@ -66,6 +66,11 @@ Op sentOperation=Op::none;
 std::array<char,512> sentName{};
 std::array<char,96> sentCover{};
 std::array<char,256> detailNotice{};
+bool descriptionOpen=false,descriptionLoading=false;
+std::array<char,24576> descriptionBody{};
+std::array<char,512> descriptionName{};
+std::array<std::string_view,512> descriptionLines{};
+unsigned descriptionScroll=0,descriptionLineCount=0;
 std::array<std::array<char,201>,3> recentSearches{};
 constexpr Color rgb(unsigned r,unsigned g,unsigned b) { return static_cast<Color>(0xff000000U|r|(g<<8)|(b<<16)); }
 // Paper tokens: velvet, seat, raised, line, screen, dust, faint and one ember accent.
@@ -464,6 +469,13 @@ int launchEmulation(const char* path,bool configuration) noexcept {
 void consume(const botty::ActionResult& received) noexcept {
     actionResult=received;++displayRevision;
     const bool success=received.status==botty::ActionResult::Status::success;
+    if(sentOperation==Op::releaseDetails){
+        descriptionLoading=false;
+        if(!success){notify(Toast::Kind::error,"Description unavailable",received.message.data());return;}
+        descriptionBody=received.details;
+        descriptionName.fill(0);std::snprintf(descriptionName.data(),descriptionName.size(),"%s",sentName.data());
+        descriptionScroll=0;descriptionLineCount=0;descriptionOpen=true;++displayRevision;return;
+    }
     if(success&&sentOperation==Op::search){emulationSearch=pendingEmulationSearch;emulationSearchQuery=pendingSearchQuery;}
     if(success&&(sentOperation==Op::emulationLaunch||sentOperation==Op::emulationConfigure)&&received.launchPath[0]){emulationLaunchPath=received.launchPath;emulationConfiguration=sentOperation==Op::emulationConfigure;exitRequested=true;return;}
     if(updateSubmitting){updateSubmitting=false;if(success){exitRequested=true;return;}}
@@ -1046,9 +1058,10 @@ void sheetHeader(Canvas& c,const std::array<char,96>& cover,std::string_view nam
     if(line2)fit(c,static_cast<int>(x),static_cast<int>(top+128),line2,20,24,1848-x,muted);
 }
 // Left/right changes a focused row; from the button, up reaches the rows.
-void sheetFooter(Canvas& c,const char* primary,Glyph change,const char* back) noexcept {
+void sheetFooter(Canvas& c,const char* primary,Glyph change,const char* back,bool description=false) noexcept {
     unsigned x=1192;x=hint(c,x,Glyph::cross,primary,true,1008);
     if(change!=Glyph::none)x=hint(c,x,change,"Change",false,1008);
+    if(description)x=hint(c,x,Glyph::square,"Description",false,1008);
     hint(c,x,Glyph::circle,back,false,1008);
 }
 const char* ctaLabel(Op op) noexcept {
@@ -1176,7 +1189,7 @@ void drawSheet(Canvas& c) noexcept {
     const bool row=!ctaFocus&&workflow.focus<workflow.rowCount;
     const auto focusedRow=row?workflow.rows[workflow.focus]:Row::source;
     const Glyph change=!row?(workflow.rowCount?Glyph::updown:Glyph::none):focusedRow==Row::password||focusedRow==Row::magnet?Glyph::none:Glyph::arrows;
-    sheetFooter(c,!row?label:focusedRow==Row::password?"Enter password":focusedRow==Row::magnet?"Edit link":"Done",change,"Cancel");
+    sheetFooter(c,!row?label:focusedRow==Row::password?"Enter password":focusedRow==Row::magnet?"Edit link":"Done",change,"Cancel",workflow.hasRow(Row::source)&&workflow.sourceCount>0);
 }
 // Confirmation fill: the sheet surface under a 8% danger tint.
 constexpr Color confirmFill=rgb(37,24,31);
@@ -1318,6 +1331,58 @@ void drawEmulationConfig(Canvas& c) noexcept {
     hint(c,96,Glyph::cross,"Open settings",true);
 }
 
+unsigned descriptionWrap(Canvas& c,std::string_view value) noexcept {
+    unsigned count=0;
+    while(count<descriptionLines.size()){
+        const auto newline=value.find('\n');
+        auto row=newline==std::string_view::npos?value:botty::slice(value,0,newline);
+        if(!row.empty()&&row.back()=='\r')row.remove_suffix(1);
+        if(row.empty())descriptionLines[count++]={};
+        else while(!row.empty()&&count<descriptionLines.size()){
+            auto take=fitting(c,row,26,regular,0,1728);if(!take)take=codepointEnd(row,0);
+            descriptionLines[count++]=botty::slice(row,0,take);row.remove_prefix(take);
+            while(!row.empty()&&row.front()==' ')row.remove_prefix(1);
+        }
+        if(newline==std::string_view::npos)break;
+        value.remove_prefix(newline+1);
+    }
+    return count;
+}
+void drawDescription(Canvas& c) noexcept {
+    constexpr unsigned lineHeight=34,visibleLines=20,startY=260;
+    c.rounded(0,0,1920,1080,0,bg,255);
+    eyebrow(c,96,58,"Release details",accent);
+    fit(c,96,94,descriptionName[0]?descriptionName.data():"Release",42,50,1728,ink,bold,-1);
+    if(workflow.gameName[0]&&std::strcmp(workflow.gameName.data(),descriptionName.data())!=0)fit(c,96,150,workflow.gameName.data(),24,30,1728,muted);
+    c.rectangle(96,206,1728,1,line);
+    if(descriptionLoading){
+        c.rounded(96,260,1728,126,16,surface);
+        text(c,128,292,"Loading release description\xe2\x80\xa6",30,36,ink,bold);
+        text(c,128,338,"Fetching the RuTracker topic through the local proxy.",22,28,muted);
+        hint(c,96,Glyph::none,"Please wait",false,1006);
+        return;
+    }
+    const std::string_view body(descriptionBody.data());
+    if(body.empty()){
+        text(c,96,280,"No description text found for this release.",26,34,muted);
+        hint(c,96,Glyph::circle,"Back",true,1006);
+        return;
+    }
+    descriptionLineCount=descriptionWrap(c,body);
+    const unsigned maxScroll=descriptionLineCount>visibleLines?descriptionLineCount-visibleLines:0;
+    if(descriptionScroll>maxScroll)descriptionScroll=maxScroll;
+    for(unsigned i=0;i<visibleLines&&descriptionScroll+i<descriptionLineCount;++i){
+        const auto row=descriptionLines[descriptionScroll+i];
+        if(!row.empty())text(c,96,static_cast<int>(startY+i*lineHeight),row,26,lineHeight,ink);
+    }
+    if(descriptionLineCount>visibleLines){
+        char position[64];const unsigned last=std::min(descriptionLineCount,descriptionScroll+visibleLines);
+        std::snprintf(position,sizeof(position),"Lines %u-%u of %u",descriptionScroll+1,last,descriptionLineCount);
+        text(c,static_cast<int>(1824-width(c,position,20)),220,position,20,24,muted);
+    }
+    unsigned hx=96;hx=hint(c,hx,Glyph::circle,"Back",true,1006);
+    if(descriptionLineCount>visibleLines){hx=hint(c,hx,Glyph::updown,"Scroll",false,1006);hint(c,hx,Glyph::none,"L1 / R1  Page",false,1006);}
+}
 bool nativeInputPending() noexcept {return textEntryState==TextEntryState::accepted||textEntryState==TextEntryState::capacity;}
 bool finishNativeInput(unsigned edge,bool busy,bool snapshotKnown=true) noexcept {
     // Circle backs out like the keyboard panel does: a password edit returns to Extract.
@@ -1396,6 +1461,16 @@ bool draw(Canvas& c) noexcept {
     if(edge)++displayRevision;
     // A failure stays visible until Circle, and that press only dismisses it.
     if(toast.visible&&toast.kind==Toast::Kind::error&&(edge&botty::Buttons::circle)){toast.visible=false;edge&=~botty::Buttons::circle;}
+    if(descriptionLoading){edge=0;}
+    else if(descriptionOpen){
+        if(edge&(botty::Buttons::circle|botty::Buttons::cross))descriptionOpen=false;
+        else if(edge&botty::Buttons::up)descriptionScroll=descriptionScroll>=2?descriptionScroll-2:0;
+        else if(edge&botty::Buttons::down)descriptionScroll+=2;
+        else if(edge&botty::Buttons::l1)descriptionScroll=descriptionScroll>=18?descriptionScroll-18:0;
+        else if(edge&botty::Buttons::r1)descriptionScroll+=18;
+        if(edge)++displayRevision;
+        edge=0;
+    }
     // Details navigation counts come from the current entry before input is handled.
     if(model.details){
         detailLayout(c,focused(),detailView);
@@ -1405,6 +1480,17 @@ bool draw(Canvas& c) noexcept {
     }
     const auto panelBeforeInput=workflow.panel;
     if(workflow.panel!=Panel::closed){
+        if(workflow.panel==Panel::sheet&&(edge&botty::Buttons::square)&&workflow.sourceCount>0&&workflow.hasRow(Row::source)){
+            const unsigned index=workflow.sourceIndex<workflow.sourceCount?workflow.sourceIndex:0;
+            const auto& source=workflow.sources[index];
+            botty::Command command;command.operation=Op::releaseDetails;command.id=source.id;
+            const auto title=source.name[0]?std::string_view(source.name.data()):std::string_view(workflow.gameName.data());
+            if(std::string_view(command.id.data()).size()==32&&send(command,title,{})){
+                descriptionName.fill(0);std::snprintf(descriptionName.data(),descriptionName.size(),"%.*s",static_cast<int>(title.size()),title.data());
+                descriptionBody.fill(0);descriptionScroll=0;descriptionLineCount=0;descriptionLoading=true;descriptionOpen=false;++displayRevision;
+            }
+            edge&=~botty::Buttons::square;
+        }
         unsigned workflowEdge=edge;
         if(workflow.panel==Panel::keyboard&&textEntryState!=TextEntryState::fallback){
             workflowEdge=edge&botty::Buttons::circle;
@@ -1651,6 +1737,7 @@ bool draw(Canvas& c) noexcept {
         else if(workflow.panel==Panel::sheet)drawSheet(c);
     }
     drawToast(c,workflow.panel==Panel::menu||workflow.panel==Panel::sheet);
+    if(descriptionLoading||descriptionOpen)drawDescription(c);
     return true;
 }
 }

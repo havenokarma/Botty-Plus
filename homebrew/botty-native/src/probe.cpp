@@ -171,9 +171,22 @@ ActionResult performCommand(const Command& command) noexcept {
     auto token=json.string("token");bool tokenValid=token.size()==32;for(char c:token)if(!((c>='a'&&c<='f')||(c>='0'&&c<='9')))tokenValid=false;
     if(!tokenValid){message("Invalid service token. Nothing was sent.");encoded.fill(0);return result;}
     static Response<65537> response;response.status=0;response.length=0;bool sent=false;
-    status=get(actionPath(command.operation),token,response,platform::now()+15000000,{encoded.data(),length},&sent);
+    const auto timeout=command.operation==Operation::releaseDetails?60000000LL:15000000LL;
+    status=get(actionPath(command.operation),token,response,platform::now()+timeout,{encoded.data(),length},&sent);
     encoded.fill(0);
     if(status!=Probe::ready){result.status=sent?ActionResult::Status::uncertain:ActionResult::Status::failed;message(sent?"Response lost. Check the refreshed state before trying again; this request will not be repeated automatically.":"Could not connect to Botty. Nothing was sent.");return result;}
+    if(command.operation==Operation::releaseDetails){
+        if(response.status!=200){
+            std::array<char,512> error{};const bool valid=responseObject(response.view(),error);
+            message(valid&&error[0]?error.data():"No release description is available for this source.");
+            return result;
+        }
+        if(response.length==0||response.length>=result.details.size()){message("Release description is empty or too long.");return result;}
+        std::copy_n(response.body.data(),response.length,result.details.begin());
+        result.details[response.length]=0;
+        result.status=ActionResult::Status::success;
+        return result;
+    }
     std::array<char,512> error{};const bool valid=responseObject(response.view(),error);
     if(response.status!=200&&response.status!=202){message(valid&&error[0]?error.data():response.status==403?"Access expired. Refresh and try again.":"Botty rejected this request.");return result;}
     if(!valid){result.status=ActionResult::Status::uncertain;message("Invalid confirmation. Check the refreshed state before trying again.");return result;}

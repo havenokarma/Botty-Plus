@@ -1002,6 +1002,12 @@ int main(int argc,char** argv) {
       reply(res,{{"ok",true},{"launchPath",path},{"engine","embedded-eden"}});
     });
     server.Post("/api/search",[](const auto& req,auto& res){std::lock_guard<std::mutex> guard(lock);nativeUpdater->requireAdmission();search.start(paths,json::parse(req.body).at("query").template get<std::string>());reply(res,{{"ok",true}},202);});
+    server.Post("/api/release",[&](const auto& req,auto& res){
+      const auto body=json::parse(req.body);
+      const auto id=body.at("id").template get<std::string>();
+      if(search.hasTopic(id))res.set_content(search.release(paths,id),"text/plain; charset=utf-8");
+      else res.set_content(explore.release(paths,id),"text/plain; charset=utf-8");
+    });
     server.Post("/api/search/add",[](const auto& req,auto& res){std::lock_guard<std::mutex> guard(lock);nativeUpdater->requireAdmission();const auto body=json::parse(req.body);const auto selected=body.value("storage","internal");storage.get(selected);const bool automatic=body.value("automatic",true);const auto engine=selectedDownloadEngine(body);const auto platform=body.value("platform",std::string("ps5"));search.add(paths,body.at("id").template get<std::string>(),[selected,automatic,engine,platform,keepPackages=body.value("keepPackages",false)](const std::string& method,const json& args){return queueDownload(method,args,selected,automatic,engine,platform,keepPackages);});reply(res,{{"ok",true}},202);});
     server.Post("/api/torrent",[](const auto& req,auto& res){
       auto body=json::parse(req.body);const auto action=body.at("action").template get<std::string>();

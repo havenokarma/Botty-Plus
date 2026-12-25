@@ -19,6 +19,7 @@ class Search {
   std::map<std::string,std::string> covers;
   std::map<std::string,std::string> catalogTitles;
   std::map<std::string,std::time_t> coverFailedAt;
+  std::map<std::string,std::string> releaseCache;
   unsigned coversLoading=0;
   std::string query,error,notice,order;
   bool busy=false,adding=false;
@@ -107,6 +108,13 @@ public:
             for(const auto& cat:row.value("categories",json::array())){const int id=cat.value("id",0);if(id>=1000&&id<2000)category=true;}
             if(!category||indexer<1||row.value("protocol","")!="torrent")continue;
             const auto title=row.value("title",std::string{});if(title.empty()||(!sort.empty()&&!ps5Title(title)))continue;
+            std::string topic;
+            {
+              const auto info=row.value("infoUrl",std::string{});
+              constexpr std::string_view topicMarker="viewtopic.php?t=";
+              const auto marker=info.find(topicMarker);
+              if(marker!=std::string::npos){size_t at=marker+topicMarker.size();while(at<info.size()&&info[at]>='0'&&info[at]<='9'&&topic.size()<12)topic+=info[at++];}
+            }
             const auto url=row.value("downloadUrl",std::string{});const auto scheme=url.find("://"),slash=scheme==std::string::npos?std::string::npos:url.find('/',scheme+3);
             if(slash==std::string::npos)continue;auto path=url.substr(slash);if(path.rfind("/"+std::to_string(indexer)+"/download?",0)!=0||path.find_first_of("\r\n#")!=std::string::npos)continue;
             // Drop embedded credentials; downloads always use our configured origin and API header.
@@ -121,6 +129,7 @@ public:
             json result={{"id",randomId()},{"name",title.substr(0,500)},{"size",size},{"seeders",metric("seeders")},{"leechers",metric("leechers")},{"completed",metric("grabs")},{"published",row.contains("publishDate")&&row.at("publishDate").is_string()?row.at("publishDate").get<std::string>():std::string{}},{"download",path},{"added",false}};
             if(!sort.empty())releaseKey="game:"+gameKey(title);
             result["tracker"]=row.value("indexer",std::string("Indexer ")+std::to_string(indexer));
+            if(!topic.empty())result["topic"]=topic;
             const auto duplicate=releases.find(releaseKey);
             if(duplicate==releases.end()){releases[releaseKey]=found.size();auto group=result;if(!sort.empty())group["id"]=randomId();group["sources"]=json::array({result});found.push_back(std::move(group));}
             else{
@@ -194,6 +203,36 @@ public:
       std::lock_guard<std::mutex> finished(mutex);if(data.empty())coverFailedAt[cacheKey]=std::time(nullptr);covers[cacheKey]=std::move(data);--coversLoading;
     }).detach();}catch(...){covers.erase(cacheKey);--coversLoading;return {};}
     return "pending";
+  }
+  bool hasTopic(const std::string& id){
+    std::lock_guard<std::mutex> g(mutex);
+    for(auto* snapshot:{&rows,&previousRows}){
+      for(const auto& row:*snapshot){
+        for(const auto& source:row.value("sources",json::array()))if(source.value("id","")==id&&source.contains("topic"))return true;
+        if(row.value("id","")==id&&row.contains("topic"))return true;
+      }
+    }
+    return false;
+  }
+  std::string release(const Paths& paths,const std::string& id){
+    std::string topic;
+    {
+      std::lock_guard<std::mutex> g(mutex);
+      const auto findTopic=[&](const json& list)->std::string{
+        for(const auto& row:list){
+          for(const auto& source:row.value("sources",json::array()))
+            if(source.value("id","")==id&&source.contains("topic"))return source.value("topic","");
+          if(row.value("id","")==id&&row.contains("topic"))return row.value("topic","");
+        }
+        return {};
+      };
+      topic=findTopic(rows);if(topic.empty())topic=findTopic(previousRows);
+      if(topic.empty())throw std::runtime_error("No release description is available for this source.");
+      const auto cached=releaseCache.find(topic);if(cached!=releaseCache.end())return cached->second;
+    }
+    auto text=fetch(paths,"/topic?t="+topic,32768,90);
+    {std::lock_guard<std::mutex> g(mutex);releaseCache[topic]=text;}
+    return text;
   }
   template<class RPC> void add(const Paths& paths,const std::string& id,RPC rpc){
     std::lock_guard<std::mutex> g(mutex);if(busy||adding)throw std::runtime_error("Wait for the current request");
