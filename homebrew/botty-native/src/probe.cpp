@@ -220,6 +220,7 @@ void performCommand(const Command& command,ActionResult& result) noexcept {
     case Operation::verify:message("Verification requested. Extraction waits until verification finishes.");break;
     case Operation::add:message("Torrent added or already present.");break;
     case Operation::extract:message("Extraction started. Follow its progress in Activity.");break;
+    case Operation::installPackages:message("PKG installation started. Packages install in order; follow progress in Activity.");break;
     case Operation::transfer:message("Move requested. Follow progress in Activity.");break;
     case Operation::compress:message("Creating a separate compressed copy. Original game is kept.");break;
     case Operation::removeOriginal:message("Deletion requested. Follow progress in Activity.");break;

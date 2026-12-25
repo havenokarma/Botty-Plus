@@ -26,7 +26,7 @@ struct Entry {
     std::array<char,512> currentFile{};
     bool compressed=false,originalKept=false,compressionVerified=false;
     std::array<char,32> compressionState{};
-    bool dismissed=false,extractable=false,archivesOmitted=false;
+    bool dismissed=false,extractable=false,archivesOmitted=false,packageContent=false,packageInstalled=false;
     double bytes=0,total=0,download=0,upload=0,progress=0;
     double eta=-1;
     int completedCount=0;
@@ -87,6 +87,7 @@ struct Catalog {
     std::array<char,512> searchQuery{},searchError{},searchNotice{};
     unsigned torrentCount=0,jobCount=0,revision=0,archiveCount=0;
     bool extracting=false,extractionControls=false,torrentRemovalSupported=false,libraryDeletionSupported=false;
+    bool packageInstallSupported=false,packageInstallBusy=false;
     bool valid=false,stale=false,transmissionStale=false,transmissionReady=false,truncated=false,catalogArtworkSupported=false;
     bool compressionSupported=false,compressionBusy=false,compressedDeletionSupported=false;
     std::array<char,96> compressionJob{};

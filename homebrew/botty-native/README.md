@@ -38,7 +38,9 @@ separate confirmation, shown inline with Cancel focused.
   grouped running, needs you, waiting and done; left/right filters them. Rows
   from different sources are never merged by name. Cross opens details with
   action buttons and files; Options opens **Quick actions**; Square adds a
-  magnet link; Triangle refreshes.
+  magnet link; Triangle refreshes. A complete PKG/FPKG download replaces
+  **Prepare game** with **Install PKG**, which starts ShadowMountPlus's package
+  queue and shows live installation progress as an Activity task.
 - **Extract sheet:** the first archive set is picked automatically when there
   is only one; left/right chooses another. The optional password is entered with
   the PS5 keyboard only when needed (Square), Triangle reveals it, and the

@@ -101,5 +101,11 @@ async function render(task){
  assert(!('engine' in context.selectedChoice));
  vm.runInContext("state.remoteDownloads.enabled=false;chooseStorage('internal','download',()=>{});",context);
  assert(elements.get('engine-choice').options.find(option=>option.value==='qbittorrent').disabled);
+ vm.runInContext("state.packageInstallSupported=true;state.packageInstallBusy=false;state.extracting=false;torrentCard({id:81,name:'Package game',status:6,leftUntilDone:0,files:[{name:'Game/base.pkg'}],packageContent:true,packageInstalled:false});",context);
+ assert(elements.get('torrent-81-install')&&!elements.get('torrent-81-install').disabled);
+ vm.runInContext("state.packageInstallBusy=true;torrentCard({id:82,name:'Busy package',status:6,leftUntilDone:0,files:[{name:'Game/base.pkg'}],packageContent:true,packageInstalled:false});",context);
+ assert(elements.get('torrent-82-install')&&elements.get('torrent-82-install').disabled);
+ vm.runInContext("state.packageInstallBusy=false;torrentCard({id:83,name:'Installed package',status:6,leftUntilDone:0,files:[{name:'Game/base.pkg'}],packageContent:true,packageInstalled:true});",context);
+ assert(!elements.get('torrent-83-install'));
  console.log('Processing UI ETA tests passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

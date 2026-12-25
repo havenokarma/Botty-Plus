@@ -295,6 +295,23 @@ int main() {
     assert(!*unavailable(Operation::move,&catalog.jobs[0],catalog));
     assert(*unavailable(Operation::move,&catalog.jobs[1],catalog));assert(*unavailable(Operation::remove,&catalog.jobs[2],catalog));
     catalog.extracting=true;assert(*unavailable(Operation::extract,&catalog.torrents[0],catalog));assert(*unavailable(Operation::move,&catalog.jobs[0],catalog));catalog.extracting=false;
+    {
+        static Catalog packages;
+        assert(parseCatalog(R"({"freeBytes":0,"transmissionReady":true,"packageInstallSupported":true,"packageInstallBusy":false,"torrents":[{"id":7,"name":"Game FPKG","status":0,"leftUntilDone":0,"packageContent":true,"packageInstalled":false,"files":[{"name":"Game/base.pkg"}]}],"jobs":[]})",packages));
+        assert(packages.packageInstallSupported&&!packages.packageInstallBusy&&packages.torrents[0].packageContent&&!packages.torrents[0].packageInstalled);
+        std::array<Operation,8> choices{};
+        assert(quickActions(&packages.torrents[0],0,packages,choices)==4&&choices[2]==Operation::installPackages);
+        assert(!*unavailable(Operation::installPackages,&packages.torrents[0],packages));
+        assert(Workflow::immediate(Operation::installPackages)&&!Workflow::destructive(Operation::installPackages));
+        Command install;install.operation=Operation::installPackages;std::snprintf(install.id.data(),install.id.size(),"7");
+        char encoded[256];std::size_t length=0;
+        assert(encodeCommand(install,encoded,sizeof(encoded),length));assert(std::string_view(encoded)==R"({"id":7})");
+        assert(std::string_view(actionPath(Operation::installPackages))=="/api/install-packages");
+        packages.packageInstallBusy=true;assert(*unavailable(Operation::installPackages,&packages.torrents[0],packages));
+        packages.packageInstallBusy=false;packages.torrents[0].packageInstalled=true;
+        assert(quickActions(&packages.torrents[0],0,packages,choices)==3);
+        assert(*unavailable(Operation::installPackages,&packages.torrents[0],packages));
+    }
     Workflow flow;flow.open(&catalog.torrents[0],0,catalog);assert(flow.options[0]==Operation::resume);
     // One Extract sheet: archive, optional password, and the button focused first.
     flow.press(Buttons::down,catalog,false);flow.press(Buttons::down,catalog,false);flow.press(Buttons::cross,catalog,false);

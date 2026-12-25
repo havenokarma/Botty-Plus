@@ -49,9 +49,11 @@ function torrentCard(torrent){
  const starts=archives(torrent);
  if(((completed&&(torrent.looseContent||torrent.emulationContent))||["failed","download-only"].includes(torrent.remotePreparation?.status)))actions.appendChild(button("Prepare game","torrent-"+torrent.id+"-prepare",()=>prepareTorrent(torrent),!!state.extracting));
  if(!needsServerPreparation(torrent))starts.forEach((file,index)=>actions.appendChild(button(starts.length===1?'Prepare game':'Prepare '+file.name.split('/').pop(),'torrent-'+torrent.id+'-extract-'+index,()=>modal('Prepare game on PS5',file.name+'\nArchive volumes are kept for seeding. The game is checked and added to Library automatically.','Extract',password=>chooseStorage(torrent.storage||'internal','storage',choice=>action('/api/extract',{id:torrent.id,archive:file.name,password,automatic:true,...choice},'Preparation started. Follow it in Activity.')),{name:'Archive password (leave empty if none)',type:'password'}),!completed||!!torrent.error||!!state.extracting||[1,2].includes(torrent.status))));
+ if(completed&&torrent.packageContent&&state.packageInstallSupported&&!torrent.packageInstalled)actions.appendChild(button('Install PKG','torrent-'+torrent.id+'-install',()=>modal('Install PKG packages?','ShadowMountPlus installs the base game, update and DLC in order. Keep the console awake. Original files are kept.','Install',()=>action('/api/install-packages',{id:torrent.id},'Package installation started. Follow it in Activity.')),!!state.extracting||!!state.packageInstallBusy));
+ if(torrent.packageInstalled)card.appendChild(node('p','PKG packages are installed. Original files are kept.'));
  if(state.storageSupported&&(!torrent.remote||completed))actions.appendChild(button('Transfer to another disk','torrent-'+torrent.id+'-transfer',()=>transferItem('torrent',torrent),!!state.extracting));
  card.appendChild(actions);
- if(completed&&!starts.length&&!torrent.looseContent&&!torrent.emulationContent)card.appendChild(node('p','No supported game found. Check the files before preparing.'));
+ if(completed&&!starts.length&&!torrent.looseContent&&!torrent.emulationContent&&!torrent.packageContent)card.appendChild(node('p','No supported game found. Check the files before preparing.'));
  return card;
 }
 function prepareTorrent(torrent){

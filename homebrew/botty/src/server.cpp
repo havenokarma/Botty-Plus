@@ -13,6 +13,7 @@
 #include "httplib.h"
 #include "library-transfer.hpp"
 #include "compressor.hpp"
+#include "package-install.hpp"
 #include "native-update.hpp"
 #include "native-process.hpp"
 #include "emulation.hpp"
@@ -55,6 +56,7 @@ Emulation emulation;
 SwitchHome switchHome;
 Emulation legacyEmulation("/data/prosperoeden","/data/homebrew/PPSA99008");
 Compressor compressor;
+std::unique_ptr<PackageInstall> packageInstaller;
 std::unique_ptr<NativeTransaction> nativeTransaction;
 std::unique_ptr<InstallationUpdater> nativeUpdater;
 Operations operations;
@@ -83,6 +85,7 @@ std::string remoteError;
 std::vector<fs::path> testMounts;
 std::atomic<bool> transferring{false},registeringLibrary{false};
 void requireLibraryIdle(){if(registeringLibrary)throw std::runtime_error("Library registration is running; retry shortly");}
+void requirePackageIdle(){if(packageInstaller&&packageInstaller->busy())throw std::runtime_error("Wait for the package installation to finish");}
 json transferState={{"status","idle"}};
 std::string uiDir=BOTTY_UI;
 std::string token;
@@ -270,6 +273,7 @@ struct PreparationPlan {
 fs::path automaticTaskPath(const std::string& hash,int id,bool isRemote){return paths.root/"automatic"/(isRemote?"remote-"+std::to_string(id)+".json":hash+".json");}
 void requirePreparationAdmission(){
   if(retiring)throw PreparationBusy("Botty is shutting down");
+  if(packageInstaller&&packageInstaller->busy())throw PreparationBusy("Wait for the package installation to finish");
   try{nativeUpdater->requireAdmission();compressor.requireIdle();requireLibraryIdle();}catch(const std::runtime_error& e){throw PreparationBusy(e.what());}
   if(registeringLibrary||transferring||extracting)throw PreparationBusy("Wait for the active file operation");
 }
@@ -592,7 +596,7 @@ void automaticDownloads(){
     try{
       auto entries=torrents();
       localBackend().stopBlockedPackages(entries);
-      {std::lock_guard<std::mutex> guard(lock);if(retiring||registeringLibrary||nativeUpdater->requested()||transferring||extracting||compressor.busy())continue;}
+      {std::lock_guard<std::mutex> guard(lock);if(retiring||registeringLibrary||nativeUpdater->requested()||transferring||extracting||compressor.busy()||(packageInstaller&&packageInstaller->busy()))continue;}
       for(const auto& file:fs::directory_iterator(paths.root/"automatic")){
         if(file.path().extension()!=".json")continue;
         auto task=json::parse(readText(file.path()));if(task.value("status","")!="waiting")continue;
@@ -650,6 +654,7 @@ void requireUnsharedReferences(const std::set<fs::path>& selected,const json& re
 json startTransfer(const json& body) {
   std::lock_guard<std::mutex> guard(lock);
   nativeUpdater->requireAdmission();
+  requirePackageIdle();
   compressor.requireIdle();requireLibraryIdle();if(registeringLibrary||extracting||transferring)throw std::runtime_error("Wait for the current file operation");
   const auto kind=body.value("kind","job");
   if(kind!="torrent"&&kind!="job"&&kind!="publish")throw std::runtime_error("Invalid transfer kind");
@@ -806,6 +811,7 @@ int main(int argc,char** argv) {
     if(fd<0 || flock(fd,LOCK_EX|LOCK_NB))throw std::runtime_error("Botty is already running or its lock is unavailable");
     stage="loading saved jobs";
     storage.init(paths,testMounts);storage.list();
+    packageInstaller=std::make_unique<PackageInstall>(shadowPort,paths.root/"package-install.json");packageInstaller->init();
     token=randomId();recoverJobs();compressor.init(paths,compressorPort,&storage,shadowPort);
     if(fs::exists(paths.root/"transfer.json")){transferState=json::parse(readText(paths.root/"transfer.json"));if(transferState.value("status","")=="running"||transferState.value("status","")=="uncertain"){transferState["status"]="uncertain";transferState["error"]="Interrupted file operation. Check retained files and the ShadowMount job before retrying.";transferring=true;auto& monitor=transferState.value("kind","")=="deletion"?operations:transfers;monitor.start(transferState.value("id",std::string("interrupted")),"Interrupted file operation",transferState.value("kind","")=="deletion"?"deletion":"transfer");monitor.progress(transferState);monitor.finish(false,transferState.at("error"));}}
     writeJson(paths.root/"manager-process.json",{{"pid",getpid()},{"version","1.10.10"}});
@@ -823,9 +829,9 @@ int main(int argc,char** argv) {
     updaterConfig.inspect=[]{installationAwaitHttpReady(httpReady,retiring);static Rtorrent engine(paths,rpcPort);return inspectInstallation(paths.root,engine);};
     updaterConfig.owns= [](const json& handoff){return installationHandoffOwned(paths.root,handoff,installationBootId());};
     updaterConfig.idle=[]{
-        {std::lock_guard<std::mutex> guard(lock);if(retiring||registeringLibrary||extracting||transferring||(remote&&remote->busy()))throw std::runtime_error("Waiting for extraction, transfer or deletion to finish.");search.requireInstallationIdle();explore.requireInstallationIdle();}
+        {std::lock_guard<std::mutex> guard(lock);if(retiring||registeringLibrary||extracting||transferring||(packageInstaller&&packageInstaller->busy())||(remote&&remote->busy()))throw std::runtime_error("Waiting for extraction, transfer, package installation or deletion to finish.");search.requireInstallationIdle();explore.requireInstallationIdle();}
         compressor.confirmNativeUpdateIdle();
-        std::lock_guard<std::mutex> guard(lock);if(retiring||registeringLibrary||extracting||transferring||(remote&&remote->busy())||compressor.busy())throw std::runtime_error("Waiting for all file operations to finish.");
+        std::lock_guard<std::mutex> guard(lock);if(retiring||registeringLibrary||extracting||transferring||(packageInstaller&&packageInstaller->busy())||(remote&&remote->busy())||compressor.busy())throw std::runtime_error("Waiting for all file operations to finish.");
       };
     updaterConfig.stopped=[]{confirmNativeProcessesStopped();};
     updaterConfig.launch=[](const json&){launchEmbeddedServiceUpdater();};
@@ -911,6 +917,7 @@ int main(int argc,char** argv) {
     server.Get("/api/processing",[](const auto&,auto& res){
       auto tasks=json::array();const auto deletion=operations.state();
       if(deletion.value("status","")!="idle")tasks.push_back(deletion);
+      if(packageInstaller){const auto install=packageInstaller->processingTask();if(!install.empty())tasks.push_back(install);}
       const auto transfer=transfers.state();if(transfer.value("status","")!="idle")tasks.push_back(transfer);
       auto compression=compressor.state();
       if(compression.contains("jobId")){
@@ -922,12 +929,14 @@ int main(int argc,char** argv) {
       reply(res,{{"tasks",tasks}});
     });
     server.Get("/api/state",[&restState](const auto&,auto& res){
-      json result={{"storage",storage.list()},{"storageSupported",true},{"search",search.state()},{"searchSupported",true},{"extractionControls",true},{"libraryDeletionSupported",true},{"freeBytes",freeBytes(paths.root)},{"library",paths.library.string()}};
+      json result={{"storage",storage.list()},{"storageSupported",true},{"search",search.state()},{"searchSupported",true},{"extractionControls",true},{"libraryDeletionSupported",true},{"packageInstallSupported",true},{"packageInstallBusy",packageInstaller&&packageInstaller->busy()},{"freeBytes",freeBytes(paths.root)},{"library",paths.library.string()}};
       try{result["torrents"]=torrents();result["transmissionReady"]=true;result["torrentEngine"]=remote?"qbittorrent+rtorrent":"rtorrent";}catch(const std::exception& error){result["torrents"]=json::array();result["transmissionReady"]=false;result["error"]=error.what();}
       {std::lock_guard<std::mutex> guard(lock);result["jobs"]=jobs;result["extracting"]=extracting||transferring;result["transfer"]=transferState;}
       for(auto& torrent:result["torrents"])try{torrent["storage"]=storage.forDownload(torrent.at("downloadDir").get<std::string>());}catch(...){torrent["storage"]="unavailable";}
       result["preparationSupported"]=true;
       for(auto& torrent:result["torrents"]){
+        torrent["packageContent"]=!torrent.value("remote",false)&&packageTorrent(torrent);
+        torrent["packageInstalled"]=packageInstaller&&packageInstaller->installed(torrent.value("hashString",std::string{}));
         if(switchTorrent(torrent))torrent["emulationContent"]=true;
         for(const auto& f:torrent.value("files",json::array()))if(Emulation::supported(fs::path(f.at("name").get<std::string>())))torrent["emulationContent"]=true;
         bool loose=false;for(const auto& f:torrent.value("files",json::array())){const fs::path name=f.at("name").get<std::string>();const auto ext=asciiLower(name.extension().string());loose|=ext==".exfat"||ext==".ffpkg"||ext==".ffpfs"||ext==".ffpfsc"||(name.filename()=="param.json"&&name.parent_path().filename()=="sce_sys");}
@@ -1028,7 +1037,7 @@ int main(int argc,char** argv) {
       if(action=="remove-data") {
         if(!body.value("confirmed",false))throw std::runtime_error("Confirm deletion of the torrent and downloaded files");
         std::lock_guard<std::mutex> guard(lock);
-        nativeUpdater->requireAdmission();
+        nativeUpdater->requireAdmission();requirePackageIdle();
         compressor.requireIdle();requireLibraryIdle();
         if(registeringLibrary||transferring||extracting)throw std::runtime_error("Wait for extraction to finish before deleting archives");
         const auto torrent=getTorrent(id);
@@ -1107,6 +1116,34 @@ int main(int argc,char** argv) {
       if(body.value("platform",std::string{})=="switch"||switchTorrent(torrent)){reply(res,switchPreparation.start(body,true),202);return;}
       reply(res,startExtraction(body,body.value("automatic",false)),202);
     });
+    server.Post("/api/install-packages",[](const auto& req,auto& res){
+      auto body=json::parse(req.body);
+      const int id=body.at("id").template get<int>();if(id<0)throw std::runtime_error("Invalid torrent ID");
+      std::lock_guard<std::mutex> guard(lock);
+      nativeUpdater->requireAdmission();compressor.requireIdle();requireLibraryIdle();
+      if(retiring||registeringLibrary||extracting||transferring||compressor.busy())throw std::runtime_error("Wait for the current file operation to finish");
+      if(!packageInstaller)throw std::runtime_error("Package installation is unavailable");
+      if(packageInstaller->busy())throw std::runtime_error("Another package installation is already running");
+      const auto torrent=getTorrent(id);
+      if(torrent.value("remote",false))throw std::runtime_error("PKG installation is available only for downloads stored on the PS5");
+      if(packageInstaller->installed(torrent.value("hashString",std::string{})))throw std::runtime_error("All packages from this download are already installed");
+      if(torrent.at("leftUntilDone").get<uint64_t>()!=0||torrent.value("error",0)!=0||torrent.value("status",0)==1||torrent.value("status",0)==2)throw std::runtime_error("Wait until the torrent is complete and error-free");
+      const auto sourceStorage=storage.forDownload(torrent.at("downloadDir").get<std::string>());
+      const auto selected=storage.get(sourceStorage);
+      std::vector<fs::path> packages;
+      for(const auto& file:torrent.at("files")){
+        const auto relative=safeRelative(file.at("name").get<std::string>());
+        const auto ext=asciiLower(relative.extension().string());
+        if(ext!=".pkg"&&ext!=".fpkg")continue;
+        const auto path=selected.complete/relative;
+        containedExisting(selected.complete,path);
+        if(!fs::is_regular_file(path)||fs::file_size(path)!=file.at("length").get<uint64_t>())throw std::runtime_error("Downloaded package changed or is incomplete");
+        packages.push_back(path);
+      }
+      if(packages.empty())throw std::runtime_error("No PKG/FPKG packages found in this torrent");
+      const auto result=packageInstaller->start(id,torrent.value("hashString",std::string{}),torrent.value("name",std::string("Game")),packages);
+      reply(res,{{"ok",true},{"id",id},{"packages",result.value("packages",json::array())}},202);
+    });
     server.Post("/api/move",[](const auto& req,auto& res){
       auto body=json::parse(req.body);
       if(!body.contains("storage")){std::lock_guard<std::mutex> guard(lock);nativeUpdater->requireAdmission();compressor.requireIdle();requireLibraryIdle();if(registeringLibrary||extracting||transferring)throw std::runtime_error("Wait for the active file operation");auto job=findJob(body.at("id").template get<std::string>());const auto selected=storage.get(job.value("storage","internal"));resumeAdoptedOutput(selected,job);job=movePrepared(selected,job);for(auto& old:jobs)if(old.at("id")==job.at("id"))old=job;reply(res,job);return;}
@@ -1137,7 +1174,7 @@ int main(int argc,char** argv) {
     server.Post("/api/beta/shutdown",[&](const auto& req,auto& res){
       if(!json::parse(req.body).value("confirmed",false))throw std::runtime_error("Confirm beta shutdown");
       std::lock_guard<std::mutex> guard(lock);
-      nativeUpdater->requireAdmission();
+      nativeUpdater->requireAdmission();requirePackageIdle();
       if(registeringLibrary||transferring||extracting)throw std::runtime_error("Wait for extraction to finish");
       compressor.stopWorker();retiring=true;reply(res,{{"ok",true}});
       serverThreads.stop();
@@ -1146,23 +1183,23 @@ int main(int argc,char** argv) {
       const auto body=json::parse(req.body);
       if(!body.value("confirmed",false))throw std::runtime_error("Confirm creating a separate compressed copy");
       std::lock_guard<std::mutex> guard(lock);
-      nativeUpdater->requireAdmission();
+      nativeUpdater->requireAdmission();requirePackageIdle();
       if(registeringLibrary||transferring||extracting)throw std::runtime_error("Wait for extraction to finish");
       reply(res,compressor.start(findJob(body.at("id").template get<std::string>()),body.value("storage","")),202);
     });
     server.Post("/api/restore-uncompressed",[](const auto& req,auto& res){
       const auto body=json::parse(req.body);if(!body.value("confirmed",false))throw std::runtime_error("Confirm restoring the original game");
-      std::lock_guard<std::mutex> guard(lock);nativeUpdater->requireAdmission();if(registeringLibrary||transferring||extracting)throw std::runtime_error("Wait for extraction to finish");
+      std::lock_guard<std::mutex> guard(lock);nativeUpdater->requireAdmission();requirePackageIdle();if(registeringLibrary||transferring||extracting)throw std::runtime_error("Wait for extraction to finish");
       const auto id=body.at("id").template get<std::string>();findJob(id);reply(res,compressor.requestRestore(id),202);
     });
     server.Post("/api/delete-uncompressed",[](const auto& req,auto& res){
       const auto body=json::parse(req.body);if(!body.value("confirmed",false))throw std::runtime_error("Confirm that you tested the compressed game before deleting its original");
-      std::lock_guard<std::mutex> guard(lock);nativeUpdater->requireAdmission();if(registeringLibrary||transferring||extracting)throw std::runtime_error("Wait for extraction to finish");
+      std::lock_guard<std::mutex> guard(lock);nativeUpdater->requireAdmission();requirePackageIdle();if(registeringLibrary||transferring||extracting)throw std::runtime_error("Wait for extraction to finish");
       const auto id=body.at("id").template get<std::string>();findJob(id);reply(res,compressor.requestOriginalDeletion(id),202);
     });
     server.Post("/api/verify-compressed",[](const auto& req,auto& res){
       const auto body=json::parse(req.body);std::lock_guard<std::mutex> guard(lock);
-      nativeUpdater->requireAdmission();
+      nativeUpdater->requireAdmission();requirePackageIdle();
       if(registeringLibrary||extracting||transferring)throw std::runtime_error("Wait for the current file operation");
       const auto id=body.at("id").template get<std::string>();findJob(id);reply(res,compressor.requestVerification(id),202);
     });
@@ -1172,7 +1209,7 @@ int main(int argc,char** argv) {
       const auto request=json::parse(req.body);
       if(!request.value("confirmed",false))throw std::runtime_error("Confirm deletion of the installed game; archives are kept");
       const auto id=request.at("id").template get<std::string>();
-      std::lock_guard<std::mutex> guard(lock);nativeUpdater->requireAdmission();compressor.requireIdle();requireLibraryIdle();if(registeringLibrary||transferring||extracting)throw std::runtime_error("Wait for the active extraction to finish");
+      std::lock_guard<std::mutex> guard(lock);nativeUpdater->requireAdmission();requirePackageIdle();compressor.requireIdle();requireLibraryIdle();if(registeringLibrary||transferring||extracting)throw std::runtime_error("Wait for the active extraction to finish");
       auto job=findJob(id);
       for(const auto& other:jobs)if(other.at("id")!=id&&other.value("destination","")==job.value("destination","")&&other.value("status","")=="moved")
         throw std::runtime_error("Another job uses this library destination; manual review required");
@@ -1199,7 +1236,7 @@ int main(int argc,char** argv) {
     });
     server.Post("/api/delete-extraction",[](const auto& req,auto& res){
       const auto id=json::parse(req.body).at("id").template get<std::string>();
-      std::lock_guard<std::mutex> guard(lock);nativeUpdater->requireAdmission();compressor.requireIdle();requireLibraryIdle();if(registeringLibrary||transferring||extracting)throw std::runtime_error("Wait for the active extraction to finish");
+      std::lock_guard<std::mutex> guard(lock);nativeUpdater->requireAdmission();requirePackageIdle();compressor.requireIdle();requireLibraryIdle();if(registeringLibrary||transferring||extracting)throw std::runtime_error("Wait for the active extraction to finish");
       auto job=findJob(id);if(job.value("status","")!="moved"&&job.value("adoptedImport",false))throw std::runtime_error("Publish the imported game to Library before deleting it");
       if(job.value("status","")=="moved" || job.value("status","")=="moving" || job.value("status","")=="move-error")throw std::runtime_error("Moved or uncertain library files require manual review");
       if(job.value("platform",std::string{})=="switch")switchPreparation.removePartial(job);
@@ -1221,7 +1258,7 @@ int main(int argc,char** argv) {
       static size_t cursor=0;json job;
       {
         std::lock_guard<std::mutex> guard(lock);
-        if(retiring||extracting||transferring||registeringLibrary||nativeUpdater->requested()||compressor.busy())return;
+        if(retiring||extracting||transferring||registeringLibrary||nativeUpdater->requested()||compressor.busy()||(packageInstaller&&packageInstaller->busy()))return;
         json eligible=json::array();
         for(const auto& candidate:jobs){
           if((candidate.value("status","")=="moved"&&candidate.value("libraryStatus","")=="pending")||
@@ -1277,6 +1314,6 @@ int main(int argc,char** argv) {
       for(int n=0;n<seconds*10&&!retiring&&!server.listen_stop_requested();++n)std::this_thread::sleep_for(std::chrono::milliseconds(100));
       return !retiring&&!server.listen_stop_requested();
     },[](int error){httpReady=false;std::fprintf(stderr,"Botty HTTP listener interrupted (%d); rebinding while preserving background jobs\n",error);});
-    retiring=true;serverThreads.join();automaticThread.join();libraryThread.join();remote.reset();nativeUpdater.reset();return served?0:1;
+    retiring=true;serverThreads.join();automaticThread.join();libraryThread.join();if(packageInstaller)packageInstaller->stop();remote.reset();nativeUpdater.reset();return served?0:1;
   }catch(const std::exception& error){retiring=true;std::cerr<<"Botty failed while "<<stage<<": "<<error.what()<<'\n';return 1;}
 }

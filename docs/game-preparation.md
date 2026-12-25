@@ -25,7 +25,7 @@ selected disk; the final Library publication on that disk is a rename.
 | First RAR volume (`.rar`, `.part01.rar`) | Extract once on the destination disk; retain original volumes. |
 | PS5 folder (`sce_sys/param.json`, PPSA title and `eboot.bin`) | Publish the selected game folder. Local torrents retain a seeding copy. |
 | exFAT, UFS2 `.ffpkg`, PFS `.ffpfs` / `.ffpfsc` signature | Publish the existing image without extracting or repacking it. ShadowMount must recognize it before readiness. |
-| `.pkg` / `.fpkg` | Keep original files or use server-only Dump Forge inspection and streaming conversion to exFAT. |
+| `.pkg` / `.fpkg` | Keep original files, install a complete local release on the PS5 through ShadowMountPlus (base before updates and DLC), or use server-only Dump Forge inspection and streaming conversion to exFAT. |
 | Multiple packages or archive sets | Preparation requires an explicit source choice; keeping packages preserves all original members. |
 | Unsupported or ambiguous contents | Stop with an explanation; preserve originals. |
 
@@ -41,6 +41,18 @@ unlockers, and torrents containing a base PKG, alternative backports and DLCs.
 It also returned PS5 releases under an unrelated console category. No game
 payload was downloaded and no torrent was added during that investigation.
 Fixtures use synthetic names and files rather than tracker data.
+
+## Direct PKG/FPKG installation
+
+Complete local PKG releases can be installed from Activity/Details (**Install
+PKG**) or from the web interface. Botty verifies the exact torrent members,
+asks ShadowMountPlus to classify the packages, queues one base first and then
+patches and DLC, and tracks the shared storage job in Activity. Original `.pkg`
+files are preserved and installation is not started automatically after a
+download. Installed torrent hashes are remembered in
+`/data/botty/package-install.json` so the action is hidden after success. If a
+package installation fails, ShadowMountPlus retains its interrupted queue
+entry; finish or clear that queue in ShadowMountPlus before retrying.
 
 ## Storage and recovery
 
@@ -108,5 +120,8 @@ extracting. Auto keep mode saves packages from an archive without converting
 them. If the archive only contains packages, the verified extraction stays on
 the selected disk outside Library. Server conversion requires a standalone
 package member. Encrypted archives require a password and manual preparation.
-No automatic backport removal, firmware choice, DLC installation, source cleanup,
-or deployment is included. Console runtime acceptance is separate from host tests.
+Direct PKG installation handles complete loose `.pkg`/`.fpkg` torrents through
+ShadowMountPlus's package queue; RAR-contained packages stay for manual
+installation or server conversion. No automatic backport removal, firmware
+choice, source cleanup, or deployment is included. Console runtime acceptance is
+separate from host tests.

@@ -190,9 +190,11 @@ Do not run **LAUNCH** while an in-app update is waiting or installing. See
 - **Your files are kept.** Botty+ keeps the original download after extracting it,
   and keeps the original game after compressing it until you choose to delete it.
 - **PS5 preparation:** RAR extraction includes password-protected and multi-part
-  archives. Local ZIP/7z extraction, direct PKG installation on the PS5 and
-  launching PS5 games from Botty+ are not supported. A configured dedicated
-  server can convert supported FPKG releases; see [game preparation](docs/game-preparation.md).
+  archives. Local ZIP/7z extraction and launching PS5 games from Botty+ are not
+  supported. Complete PKG/FPKG downloads can be installed directly on the PS5
+  through ShadowMountPlus (**Install PKG** in Activity); original files are kept.
+  A configured dedicated server can convert supported FPKG releases; see
+  [game preparation](docs/game-preparation.md).
 - **Switch preparation:** supported RAR/ZIP archives are extracted automatically,
   and NSP/XCI games, updates and DLC are verified and imported into Emulation.
   Switch games launch directly from that tab. NSZ/XCZ are not supported.

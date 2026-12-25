@@ -343,7 +343,7 @@ Stage stageOf(const botty::Entry& e,bool torrent) noexcept {
     }
     if(e.task){
         const auto kind=std::string_view(e.kind.data());
-        const char* label=kind=="transfer"?"Transfer":kind=="compression"?"Compress":kind=="deletion"?"Delete":kind=="restore"?"Restore":"Task";
+        const char* label=kind=="transfer"?"Transfer":kind=="compression"?"Compress":kind=="deletion"?"Delete":kind=="restore"?"Restore":kind=="package"?"Install":"Task";
         if(state==botty::ActivityState::done)return {"Done",success,-1};
         return {label,state==botty::ActivityState::running?accent:muted,-1};
     }
@@ -406,6 +406,7 @@ const char* explain(Op op,const botty::Entry* e) noexcept {
     case Op::resume:return "Resumes this download where it stopped.";
     case Op::verify:return "rTorrent rechecks downloaded pieces. Extraction waits until verification finishes.";
     case Op::extract:return "Ready images skip extraction. Archives are extracted once on the selected disk. Torrent sources are kept for seeding.";
+    case Op::installPackages:return "Installs the base, update and DLC packages from this download with ShadowMountPlus. Original files are kept.";
     case Op::transfer:return "Source removal follows a successful copy; torrents stay paused. Follow progress in Activity.";
     case Op::move:return "Moves verified content. Existing files are not replaced. ShadowMount may need a scan.";
     case Op::compress:return "Creates a compressed copy and keeps the original. Close Botty+ when prompted. APR games need an existing index.";
@@ -1411,7 +1412,7 @@ void submitWorkflow() noexcept {
     if(send(workflow.command,name,cover,op==Op::search)){
         if(op==Op::search){pendingEmulationSearch=editingEmulationSearch;std::snprintf(pendingSearchQuery.data(),pendingSearchQuery.size(),"%s",workflow.command.text.data());rememberSearch(workflow.command.text.data());model.tab=Model::discover;model.searchResults=true;model.selected=0;}
         // File operations continue in Activity, where their progress is shown.
-        if(op==Op::transfer||op==Op::move||op==Op::extract||op==Op::compress||op==Op::remove||op==Op::removeLibrary||op==Op::removeTorrent||op==Op::removeOriginal||op==Op::dismiss){model.tab=Model::activity;model.selected=model.filter=0;model.details=false;}
+        if(op==Op::transfer||op==Op::move||op==Op::extract||op==Op::installPackages||op==Op::compress||op==Op::remove||op==Op::removeLibrary||op==Op::removeTorrent||op==Op::removeOriginal||op==Op::dismiss){model.tab=Model::activity;model.selected=model.filter=0;model.details=false;}
     }
     workflow.command.text.fill(0);
 }

@@ -3,9 +3,15 @@ import json, pathlib, shutil, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class ShadowFixture:
-    def __init__(self, paths=None, online=True):
+    def __init__(self, paths=None, online=True, packages=None):
         self.paths = paths if paths is not None else {}
         self.online = online
+        self.packages = packages if packages is not None else []
+        self.queue = []
+        self.queue_running = False
+        self.queue_completed = 0
+        self.queue_total = 0
+        self.package_fail = False
         self.task = None
         self.calls = []
         self.delay = .4
@@ -25,10 +31,85 @@ class ShadowFixture:
         self.port = self.server.server_port
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
     def close(self): self.server.shutdown(); self.server.server_close()
+    def queue_state(self):
+        return dict(status=0, queue_running=self.queue_running, queue_completed=self.queue_completed,
+                    queue_total=self.queue_total, entries=[dict(item) for item in self.queue])
+    def start_package_queue(self):
+        queue = [dict(item) for item in self.queue]
+        total = len(queue)
+        job_id = (self.task or {}).get('job_id', 0) + 1
+        self.queue_running = True
+        self.queue_completed = 0
+        self.queue_total = total
+        first = queue[0]
+        self.task = dict(job_id=job_id, active=True, state='preparing', queue_running=True, queue_count=total,
+                         queue_completed=0, queue_total=total, package_kind=first['kind'], title_id=first.get('title_id', ''),
+                         title_name=first.get('title_name', ''), processed_bytes=0, total_bytes=first.get('size_bytes', 0),
+                         speed_bytes_per_second=1, elapsed_ms=1, result_status=0, result_error='')
+        task = self.task
+        def finish():
+            time.sleep(self.delay / 2)
+            completed_bytes = 0
+            for index, package in enumerate(queue):
+                size = package.get('size_bytes', 0)
+                task.update(state='installing', active=True, queue_running=True, queue_count=total - index,
+                            queue_completed=index, queue_total=total, package_kind=package['kind'],
+                            title_id=package.get('title_id', ''), title_name=package.get('title_name', ''),
+                            processed_bytes=size // 2, total_bytes=size, speed_bytes_per_second=1)
+                time.sleep(self.delay / 2)
+                completed_bytes += size
+                task.update(queue_completed=index + 1, processed_bytes=size)
+            if self.package_fail:
+                self.queue_running = False
+                task.update(state='failed', active=False, queue_running=False, queue_count=0,
+                            result_status=5, result_error='fixture package installation failed')
+                return
+            self.queue.clear()
+            self.queue_running = False
+            self.queue_completed = total
+            self.queue_total = total
+            task.update(state='completed', active=False, queue_running=False, queue_count=0, queue_completed=total,
+                        queue_total=total, processed_bytes=completed_bytes, total_bytes=completed_bytes,
+                        result_status=0, result_error='')
+        threading.Thread(target=finish, daemon=True).start()
     def handle(self, route, data):
         out = dict(status=0)
         if route.endswith('/version'):
             out['capabilities'] = ['botty_background_storage_v1'] if self.online else []
+        elif route.endswith('/packages/queue'):
+            action = data.get('action', 'status')
+            if action == 'status':
+                return 200, self.queue_state()
+            if action == 'add':
+                if self.queue_running or any(task and task.get('active') for task in [self.task]):
+                    return 409, dict(status=16, error='storage_busy')
+                package = next((dict(item) for item in self.packages if item['path'] == data.get('path')), None)
+                if package is None or not package.get('installable', True):
+                    return 400, dict(status=22, error='pkg_invalid')
+                if any(item['path'] == package['path'] for item in self.queue):
+                    return 409, dict(status=17, error='pkg_queued')
+                if package.get('kind') == 'base' and package.get('installed'):
+                    return 409, dict(status=17, error='pkg_already_installed')
+                if package.get('kind') != 'base' and not package.get('base_installed', False) and not any(item.get('kind') == 'base' for item in self.queue):
+                    return 409, dict(status=2, error='pkg_base_missing')
+                self.queue.append(package)
+                return 200, self.queue_state()
+            if action == 'clear':
+                keep = 1 if self.queue_running else 0
+                self.queue_total -= max(0, len(self.queue) - keep)
+                self.queue = self.queue[:keep]
+                return 200, self.queue_state()
+            if action == 'start':
+                if not self.queue or (self.task and self.task.get('active')):
+                    return 409, dict(status=16, error='storage_busy')
+                self.start_package_queue()
+                return 202, dict(status=0, **self.task)
+            return 400, dict(status=22, error='invalid action')
+        elif route.endswith('/packages'):
+            directory = pathlib.Path(data.get('path', ''))
+            entries = [dict(item) for item in self.packages if pathlib.Path(item['path']).parent == directory]
+            out.update(path=str(directory), parent=str(directory.parent), offset=0, limit=256, truncated=False,
+                       roots=['/data'], entries=entries)
         elif route.endswith('/games'):
             out['games'] = [dict(title_id=k,path=v) for k,v in self.paths.items()]
         elif route.endswith('/games/info'):

@@ -26,7 +26,7 @@ const char* operationLabel(Operation op) noexcept {
  if(op==Operation::emulationGame)return "Analyze and import";
  if(op==Operation::nativeUpdate)return "Update Botty+";
  if(op==Operation::checkNativeUpdate)return "Check for updates";
- switch(op){case Operation::importRemote:return "Import to PS5";case Operation::transfer:return "Move to another disk";case Operation::restoreOriginal:return "Restore uncompressed game";case Operation::removeOriginal:return "Delete uncompressed copy";case Operation::compress:return "Compress game";case Operation::cancelCompression:return "Cancel compression";case Operation::removeLibrary:return "Delete game";case Operation::removeTorrent:return "Delete torrent & files";case Operation::explore:return "Explore games";case Operation::search:return "Search games";case Operation::exploreGrab:case Operation::grab:return "Add game";case Operation::pause:return "Pause";case Operation::resume:return "Resume";case Operation::verify:return "Verify files";case Operation::add:return "Add magnet";case Operation::extract:return "Prepare game";case Operation::move:return "Move to Library";case Operation::remove:return "Delete extraction";case Operation::cancel:return "Cancel preparation";case Operation::dismiss:return "Remove from Activity";default:return "Actions";}
+ switch(op){case Operation::importRemote:return "Import to PS5";case Operation::installPackages:return "Install PKG";case Operation::transfer:return "Move to another disk";case Operation::restoreOriginal:return "Restore uncompressed game";case Operation::removeOriginal:return "Delete uncompressed copy";case Operation::compress:return "Compress game";case Operation::cancelCompression:return "Cancel compression";case Operation::removeLibrary:return "Delete game";case Operation::removeTorrent:return "Delete torrent & files";case Operation::explore:return "Explore games";case Operation::search:return "Search games";case Operation::exploreGrab:case Operation::grab:return "Add game";case Operation::pause:return "Pause";case Operation::resume:return "Resume";case Operation::verify:return "Verify files";case Operation::add:return "Add magnet";case Operation::extract:return "Prepare game";case Operation::move:return "Move to Library";case Operation::remove:return "Delete extraction";case Operation::cancel:return "Cancel preparation";case Operation::dismiss:return "Remove from Activity";default:return "Actions";}
 }
 const char* actionPath(Operation op) noexcept {
  if(op==Operation::releaseDetails)return "/api/release";
@@ -35,7 +35,7 @@ const char* actionPath(Operation op) noexcept {
  if(op==Operation::emulationGame)return "/api/emulation/import";
  if(op==Operation::nativeUpdate)return "/api/native-update";
  if(op==Operation::checkNativeUpdate)return "/api/native-update/check";
- switch(op){case Operation::importRemote:return "/api/remote/import";case Operation::transfer:return "/api/transfer";case Operation::restoreOriginal:return "/api/restore-uncompressed";case Operation::removeOriginal:return "/api/delete-uncompressed";case Operation::compress:return "/api/compress-game";case Operation::cancelCompression:return "/api/cancel-compression";case Operation::removeLibrary:return "/api/delete-library-game";case Operation::explore:return "/api/explore";case Operation::exploreGrab:return "/api/explore/add";case Operation::search:return "/api/search";case Operation::grab:return "/api/search/add";case Operation::extract:return "/api/extract";case Operation::move:return "/api/move";case Operation::remove:return "/api/delete-extraction";case Operation::cancel:return "/api/cancel-extraction";case Operation::dismiss:return "/api/dismiss-extraction";default:return "/api/torrent";}
+ switch(op){case Operation::importRemote:return "/api/remote/import";case Operation::installPackages:return "/api/install-packages";case Operation::transfer:return "/api/transfer";case Operation::restoreOriginal:return "/api/restore-uncompressed";case Operation::removeOriginal:return "/api/delete-uncompressed";case Operation::compress:return "/api/compress-game";case Operation::cancelCompression:return "/api/cancel-compression";case Operation::removeLibrary:return "/api/delete-library-game";case Operation::explore:return "/api/explore";case Operation::exploreGrab:return "/api/explore/add";case Operation::search:return "/api/search";case Operation::grab:return "/api/search/add";case Operation::extract:return "/api/extract";case Operation::move:return "/api/move";case Operation::remove:return "/api/delete-extraction";case Operation::cancel:return "/api/cancel-extraction";case Operation::dismiss:return "/api/dismiss-extraction";default:return "/api/torrent";}
 }
 bool encodeCommand(const Command& cmd,char* out,std::size_t capacity,std::size_t& length) noexcept {
  length=0;bool ok=true;
@@ -60,7 +60,7 @@ bool encodeCommand(const Command& cmd,char* out,std::size_t capacity,std::size_t
   else {std::string_view id=cmd.id.data();if(id.empty()||id.size()>10||(id.size()>1&&id.front()=='0'))return false;unsigned long long value=0;for(char c:id){if(c<'0'||c>'9')return false;value=value*10+c-'0';}if(value>2147483647)return false;append(id);}
   if(cmd.operation==Operation::restoreOriginal||cmd.operation==Operation::removeOriginal||cmd.operation==Operation::compress||cmd.operation==Operation::removeLibrary)append(",\"confirmed\":true");
   else if(cmd.operation==Operation::extract){append(",\"automatic\":true");if(std::string_view(cmd.text.data()).size()>1024)return false;append(",\"archive\":");quote(cmd.archive.data());append(",\"password\":");quote(cmd.text.data());}
-  else if(cmd.operation!=Operation::importRemote&&cmd.operation!=Operation::transfer&&cmd.operation!=Operation::cancelCompression&&cmd.operation!=Operation::move&&cmd.operation!=Operation::remove&&cmd.operation!=Operation::cancel&&cmd.operation!=Operation::dismiss){append(",\"action\":");if(cmd.operation==Operation::removeTorrent){quote("remove-data");append(",\"confirmed\":true");}else quote(cmd.operation==Operation::pause?"pause":cmd.operation==Operation::resume?"resume":"verify");}
+  else if(cmd.operation!=Operation::importRemote&&cmd.operation!=Operation::installPackages&&cmd.operation!=Operation::transfer&&cmd.operation!=Operation::cancelCompression&&cmd.operation!=Operation::move&&cmd.operation!=Operation::remove&&cmd.operation!=Operation::cancel&&cmd.operation!=Operation::dismiss){append(",\"action\":");if(cmd.operation==Operation::removeTorrent){quote("remove-data");append(",\"confirmed\":true");}else quote(cmd.operation==Operation::pause?"pause":cmd.operation==Operation::resume?"resume":"verify");}
  }
  if(cmd.storage[0]&&cmd.operation!=Operation::nativeUpdate&&cmd.operation!=Operation::checkNativeUpdate){append(",\"storage\":");quote(cmd.storage.data());}
  if(cmd.operation==Operation::add||cmd.operation==Operation::grab||cmd.operation==Operation::exploreGrab){append(",\"engine\":");quote(cmd.useRemote?"qbittorrent":"rtorrent");}
@@ -87,6 +87,16 @@ const char* unavailable(Operation op,const Entry* e,const Catalog& c) noexcept {
  }
  if(e&&e->task)return "This task is followed in Activity. Use Library for game actions.";
  if(!e)return "This item is no longer available. Close this menu and refresh.";
+ if(op==Operation::installPackages){
+  if(!c.packageInstallSupported)return "Update the Botty service to enable PKG installation.";
+  if(c.packageInstallBusy)return "Wait for the current package installation to finish.";
+  if(e->remote)return "PKG installation is available only for downloads stored on the PS5.";
+  if(!e->complete)return "Wait until this torrent is complete and error-free.";
+  if(!e->packageContent)return "No PKG/FPKG packages found in this torrent.";
+  if(e->packageInstalled)return "These packages are already installed.";
+  if(c.extracting||c.transferring||c.compressionBusy)return "Wait for the current file operation to finish.";
+  return "";
+ }
  if(e->adopted)return "This import belongs to a preparation task. Open the game in Library or Activity.";
  if(e->remoteCandidate)return op==Operation::importRemote?"":"Import this server candidate first.";
  if(e->remote&&op==Operation::verify)return "Verify torrent pieces in qBittorrent on the dedicated server.";
@@ -136,7 +146,7 @@ void pickStorage(const Catalog& c,std::array<char,64>& out,std::string_view pref
  for(unsigned i=0;i<c.storageCount;++i)if(c.storage[i].available&&avoid!=c.storage[i].id.data()){out=c.storage[i].id;return;}
 }
 }
-bool Workflow::immediate(Operation op) noexcept {return op==Operation::emulationHome||op==Operation::emulationConfigure||op==Operation::pause||op==Operation::resume||op==Operation::verify;}
+bool Workflow::immediate(Operation op) noexcept {return op==Operation::emulationHome||op==Operation::emulationConfigure||op==Operation::pause||op==Operation::resume||op==Operation::verify||op==Operation::installPackages;}
 bool Workflow::destructive(Operation op) noexcept {
  return op==Operation::removeTorrent||op==Operation::removeLibrary||op==Operation::removeOriginal||op==Operation::restoreOriginal||
   op==Operation::remove||op==Operation::dismiss||op==Operation::cancel||op==Operation::cancelCompression;
@@ -149,7 +159,9 @@ unsigned quickActions(const Entry* e,unsigned tab,const Catalog& c,std::array<Op
  if(tab==3){if(std::string_view(e->kind.data())=="roms"){options[optionCount++]=Operation::emulationConfigure;options[optionCount++]=Operation::emulationHome;}return optionCount;}
  if(tab==1&&e->emulationContent&&!e->active){options[optionCount++]=Operation::dismiss;return optionCount;}
  if(tab==0&&e->remoteCandidate){options[optionCount++]=Operation::importRemote;return optionCount;}
- if(tab==0){options[optionCount++]=e->active?Operation::pause:Operation::resume;if(!e->remote)options[optionCount++]=Operation::verify;options[optionCount++]=Operation::extract;}
+ if(tab==0){options[optionCount++]=e->active?Operation::pause:Operation::resume;if(!e->remote)options[optionCount++]=Operation::verify;
+  if(e->packageContent){if(c.packageInstallSupported&&!e->packageInstalled)options[optionCount++]=Operation::installPackages;}
+  else options[optionCount++]=Operation::extract;}
  else if(tab==2){
   if(std::string_view(e->status.data())=="ready")options[optionCount++]=Operation::move;
   else if(c.compressionSupported){

@@ -101,7 +101,23 @@ and extraction records. Removing a failed/cancelled/interrupted extraction clean
 that job's partial files; dismissing ready/moved jobs preserves their content.
 
 Library publication applies 0755 to directories and executable files, and 0644
-to data. Staging remains private. ZIP, 7z and PKG installation are not supported.
+to data. Staging remains private. ZIP and 7z extraction are not supported.
+Complete PKG/FPKG downloads can be installed directly through ShadowMountPlus's
+local package queue; original package files are kept.
+
+## Direct PKG/FPKG installation
+
+A complete local download whose torrent metadata lists `.pkg`/`.fpkg` files
+reports `packageContent` in `/api/state`. `POST /api/install-packages` with
+`{"id": <torrent id>}` validates the exact torrent members, reads package
+metadata through ShadowMountPlus `/api/v1/packages`, orders a single base before
+updates and DLC, and drives `/api/v1/packages/queue` (add + start). Progress is
+published in `/api/processing` with `kind: "package"`; `/api/state` exposes
+`packageInstallSupported`, `packageInstallBusy`, and per-torrent
+`packageInstalled`. Originals are never moved or deleted, and completed hashes
+are retained in `/data/botty/package-install.json` to hide repeated installs.
+On failure ShadowMountPlus keeps its interrupted queue entry; finish or clear
+that queue before retrying.
 
 ## Runtime boundaries
 
