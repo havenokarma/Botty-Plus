@@ -213,15 +213,20 @@ with tempfile.TemporaryDirectory(prefix='botty-integration-') as directory:
                 assert release.wait(4), 'Progress endpoint was blocked by deletion'
             return NotImplemented
         rpc.hook=block_stop
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
             pending=executor.submit(request,'/api/torrent',{'action':'remove-data','id':1,'confirmed':True})
             try:
                 assert entered.wait(3)
                 live=request('/api/processing')['tasks'][0]
                 assert live['status']=='running' and live['id']=='1' and live['eta']==-1
+                # A state read that overlaps the destructive unlink must not return
+                # the pre-deletion torrent snapshot to the native confirmation check.
+                overlapping=executor.submit(request,'/api/state')
+                time.sleep(.1)
             finally:
                 release.set()
             pending.result(timeout=5)
+            assert all(t['id']!=1 for t in overlapping.result(timeout=5)['torrents'])
         rpc.hook=None
         assert not (complete/'app.rar').exists() and (complete/'bad.rar').exists()
         assert not (complete/'app.rar.part').exists() and (complete/'unrelated.txt').read_text()=='keep'

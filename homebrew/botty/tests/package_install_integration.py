@@ -69,9 +69,47 @@ def run_scenario(fail):
     assert not any(task.get('kind')=='package' for task in request('/api/processing')['tasks'])
     error=request('/api/install-packages',{'id':1},400)['error']
     assert 'already' in error.lower() or 'install' in error.lower(),error
+    # Deleting the torrent removes exact members and empty parents, but leaves
+    # an unrelated file and its parent untouched.
+    request('/api/torrent',{'action':'remove-data','id':1,'confirmed':True})
+    assert not (release/'Game.pkg').exists() and not (release/'Patch.pkg').exists()
+    assert not (release/'DLC').exists() and (release/'Other.pkg').read_bytes()==b'y'*100
+    assert request('/api/state')['torrents']==[]
+  finally:
+   process.terminate();process.wait(timeout=5);shadow.close();rpc.shutdown()
+
+def run_nested_cleanup():
+ with tempfile.TemporaryDirectory(prefix='botty-cleanup-') as tmp:
+  root=pathlib.Path(tmp);complete=root/'downloads/complete';complete.mkdir(parents=True)
+  for name in ['Nested/A/B/file.bin','Nested/A/C/file.bin','Solo/X/file.bin','Nested/A/keep.txt']:
+   path=complete/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'data')
+  files=[dict(name=name,length=4,bytesCompleted=4) for name in ['Nested/A/B/file.bin','Nested/A/C/file.bin','Solo/X/file.bin']]
+  entries=[dict(id=1,hashString='b'*40,name='Nested release',status=6,percentDone=1,leftUntilDone=0,totalSize=12,
+                sizeWhenDone=12,downloadDir=str(complete),rateDownload=0,rateUpload=0,error=0,errorString='',files=files)]
+  rpc=RtorrentFixture(entries);shadow=ShadowFixture({});port=free_port();token=''
+  def request(path,body=None,expected=200):
+   req=urllib.request.Request(f'http://127.0.0.1:{port}'+path,data=None if body is None else json.dumps(body).encode(),
+                              headers={'X-Botty-Token':token,'Content-Type':'application/json'})
+   try: result=urllib.request.urlopen(req,timeout=10)
+   except urllib.error.HTTPError as error: result=error
+   data=json.loads(result.read());assert result.status==expected,(path,result.status,data);return data
+  process=subprocess.Popen([str(ROOT/'build/botty-native'),'--root',str(root),'--ui',str(ROOT/'ui'),
+                            '--port',str(port),'--rpc-port',str(rpc.server_port),'--shadow-port',str(shadow.port)],
+                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+  try:
+   for _ in range(100):
+    try: token=request('/api/bootstrap')['token'];break
+    except (OSError,urllib.error.URLError): time.sleep(.05)
+   else: raise AssertionError('Service startup timed out')
+   assert request('/api/torrent',{'action':'remove-data','id':1,'confirmed':True})=={}
+   assert not (complete/'Solo').exists()
+   assert not (complete/'Nested/A/B').exists() and not (complete/'Nested/A/C').exists()
+   assert (complete/'Nested/A/keep.txt').exists() and (complete/'Nested/A').is_dir()
+   assert complete.exists() and request('/api/state')['torrents']==[]
   finally:
    process.terminate();process.wait(timeout=5);shadow.close();rpc.shutdown()
 
 run_scenario(False)
 run_scenario(True)
-print('PKG installation: base/update/DLC queue order, live Activity progress, completion flag, failure and repeated-install refusal passed')
+run_nested_cleanup()
+print('PKG installation and deletion cleanup: queue order, progress, completion, failure, repeated install, empty parents and preserved unrelated files passed')

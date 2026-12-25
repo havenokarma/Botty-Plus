@@ -165,6 +165,28 @@ void downloadedFiles(const fs::path& root, const std::vector<fs::path>& files, b
     ++done;if(remove&&progress)progress(done,files.size(),relative.string());
   }
 }
+void removeEmptyParentDirectories(const fs::path& root,const std::vector<fs::path>& members) {
+  const auto base=fs::canonical(root);
+  std::set<fs::path> parents;
+  for(const auto& member:members){
+    auto parent=member.parent_path();
+    while(!parent.empty()&&parent!=".") {parents.insert(parent);parent=parent.parent_path();}
+  }
+  std::vector<fs::path> ordered(parents.begin(),parents.end());
+  std::sort(ordered.begin(),ordered.end(),[](const fs::path& a,const fs::path& b){
+    return std::distance(a.begin(),a.end())>std::distance(b.begin(),b.end());
+  });
+  for(const auto& relative:ordered){
+    fs::path current=base;bool safe=true;
+    for(const auto& part:relative){
+      current/=part;const auto status=fs::symlink_status(current);
+      if(fs::is_symlink(status)||!fs::exists(status)){safe=false;break;}
+    }
+    if(!safe||!fs::is_directory(fs::symlink_status(current)))continue;
+    std::error_code error;
+    if(fs::is_empty(current,error)&&!error)fs::remove(current,error);
+  }
+}
 int makeDirectoryRelative(int fd,const char* name,unsigned mode) {
 #ifdef __PS5__
   return int(relativeFileCall(SYS_mkdirat,fd,name,mode));

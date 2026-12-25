@@ -34,6 +34,7 @@ uint64_t freeBytes(const fs::path&);
 using DeleteProgress = std::function<void(uint64_t,uint64_t,const std::string&)>;
 // Exact torrent members only; never recurse into a download or library folder.
 void downloadedFiles(const fs::path& root, const std::vector<fs::path>& files, bool remove, const DeleteProgress& progress = {});
+void removeEmptyParentDirectories(const fs::path& root,const std::vector<fs::path>& members);
 std::string randomId();
 json classify(const fs::path& extracted,bool keepPackages=false);
 json movePrepared(const Paths&, json job, const Paths* destination = nullptr, const std::function<void()>& check = {});

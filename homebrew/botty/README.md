@@ -99,6 +99,8 @@ Original torrent archives remain intact during extraction and publication.
 download directories. It refuses removal during extraction and preserves library
 and extraction records. Removing a failed/cancelled/interrupted extraction cleans
 that job's partial files; dismissing ready/moved jobs preserves their content.
+Deleting a torrent's files also removes empty parent folders below the download
+root, while unrelated files and their folders are preserved.
 
 Library publication applies 0755 to directories and executable files, and 0644
 to data. Staging remains private. ZIP and 7z extraction are not supported.

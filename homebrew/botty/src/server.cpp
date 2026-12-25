@@ -930,8 +930,15 @@ int main(int argc,char** argv) {
     });
     server.Get("/api/state",[&restState](const auto&,auto& res){
       json result={{"storage",storage.list()},{"storageSupported",true},{"search",search.state()},{"searchSupported",true},{"extractionControls",true},{"libraryDeletionSupported",true},{"packageInstallSupported",true},{"packageInstallBusy",packageInstaller&&packageInstaller->busy()},{"freeBytes",freeBytes(paths.root)},{"library",paths.library.string()}};
-      try{result["torrents"]=torrents();result["transmissionReady"]=true;result["torrentEngine"]=remote?"qbittorrent+rtorrent":"rtorrent";}catch(const std::exception& error){result["torrents"]=json::array();result["transmissionReady"]=false;result["error"]=error.what();}
-      {std::lock_guard<std::mutex> guard(lock);result["jobs"]=jobs;result["extracting"]=extracting||transferring;result["transfer"]=transferState;}
+      {
+        // Keep the torrent and job snapshot together with file mutations. A
+        // deletion holds this lock while unlinking, so a state read that starts
+        // during it cannot return the pre-deletion torrent list after the
+        // destructive request has already timed out in the native client.
+        std::lock_guard<std::mutex> guard(lock);
+        try{result["torrents"]=torrents();result["transmissionReady"]=true;result["torrentEngine"]=remote?"qbittorrent+rtorrent":"rtorrent";}catch(const std::exception& error){result["torrents"]=json::array();result["transmissionReady"]=false;result["error"]=error.what();}
+        result["jobs"]=jobs;result["extracting"]=extracting||transferring;result["transfer"]=transferState;
+      }
       for(auto& torrent:result["torrents"])try{torrent["storage"]=storage.forDownload(torrent.at("downloadDir").get<std::string>());}catch(...){torrent["storage"]="unavailable";}
       result["preparationSupported"]=true;
       for(auto& torrent:result["torrents"]){
@@ -1082,7 +1089,10 @@ int main(int argc,char** argv) {
         // Unlink and verify exact members ourselves before discarding metadata,
         // so a filesystem failure leaves a paused torrent that can be retried.
         for(const auto& location:locations)downloadedFiles(location,members,false);
-        for(const auto& location:locations)downloadedFiles(location,members,true,operation.reporter());
+        for(const auto& location:locations){
+          downloadedFiles(location,members,true,operation.reporter());
+          removeEmptyParentDirectories(location,members);
+        }
         const auto removed=rpc("torrent-remove",{{"ids",{torrent.at("id")}},{"delete-local-data",false}});operation.complete();reply(res,removed);return;
       }
       const std::map<std::string,std::string> methods={{"pause","torrent-stop"},{"resume","torrent-start"},{"verify","torrent-verify"}};
