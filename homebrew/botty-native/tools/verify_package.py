@@ -45,11 +45,13 @@ def verify(dist, expected):
               'assets/ui-font.bin','assets/Manrope-OFL.txt','assets/build.txt','assets/nebula.rgb',
               'assets/courier.rgba','assets/extractor.rgba','assets/vault.rgba'}
     extra=set(files)-required
-    if extra:
+    private={name for name in extra if name.startswith('assets/switch/')}
+    engine_extra=extra-private
+    if engine_extra:
         engine_files=json.loads((Path(__file__).resolve().parents[1]/'emulation/runtime-files.json').read_text())['files']
-        if not ({'emulation-runtime.json'} | {'emulation/'+name for name in engine_files}).issubset(extra):
+        if not ({'emulation-runtime.json'} | {'emulation/'+name for name in engine_files}).issubset(engine_extra):
             raise ValueError('Incomplete embedded Switch engine')
-        for name in extra:
+        for name in engine_extra:
             if name != 'emulation-runtime.json' and (not re.fullmatch(r'emulation/[A-Za-z0-9_./-]+',name) or
                 '..' in name or 'keys' in name.lower() or 'firmware' in name.lower() or Path(name.lower()).suffix in ('.nca','.nsp','.xci')):
                 raise ValueError('Unexpected or private engine file')
@@ -63,7 +65,16 @@ def verify(dist, expected):
             runtime.get('provenanceSha256') != digest(app/'emulation'/RECEIPT) or
             runtime.get('engineSha256')!=hashlib.sha256(files['emulation/eboot.bin']).hexdigest()):
             raise ValueError('Engine receipt mismatch')
-        required |= extra
+        required |= engine_extra
+    if private:
+        if 'assets/switch/keys/prod.keys' not in private or 'assets/switch/private-runtime.json' not in private:
+            raise ValueError('Incomplete bundled Switch runtime')
+        for name in private:
+            relative=name[len('assets/switch/'):]
+            if not (relative in ('keys/prod.keys','keys/title.keys','private-runtime.json','manifest.json') or
+                    re.fullmatch(r'firmware/[0-9a-fA-F]{32}\.nca', relative)):
+                raise ValueError('Unexpected bundled Switch runtime file')
+        required |= private
     if set(files)!=required:raise ValueError('Unexpected title file set')
     if len(files['assets/nebula.rgb']) != 960*540*3:
         raise ValueError('Invalid backdrop dimensions')

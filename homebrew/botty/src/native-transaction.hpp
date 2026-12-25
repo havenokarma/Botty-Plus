@@ -54,6 +54,12 @@ public:
     if(lower.find("keys")!=std::string::npos||lower.find("firmware")!=std::string::npos||extension==".nca"||extension==".nsp"||extension==".xci")return false;
     return std::all_of(path.begin(),path.end(),[](unsigned char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='/'||c=='.'||c=='_'||c=='-';})&&fs::path(path).lexically_normal().generic_string()==path;
   }
+  // Owner-supplied Switch keys and firmware may travel with the app package.
+  static bool privatePath(const std::string& path) {
+    if(path!="assets/switch"&&path.rfind("assets/switch/",0)!=0)return false;
+    if(path.size()>240||path.find("..")!=std::string::npos)return false;
+    return std::all_of(path.begin(),path.end(),[](unsigned char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='/'||c=='.'||c=='_'||c=='-';})&&fs::path(path).lexically_normal().generic_string()==path;
+  }
   NativeTransaction() : NativeTransaction(Config{}) {}
   explicit NativeTransaction(Config config) : cfg(std::move(config)) {
     for (const auto& p : {cfg.nativeRoot,cfg.stateRoot}) validPath(p);
@@ -74,7 +80,7 @@ public:
       digests.push_back({{"path",file},{"size",data->size()},{"sha256",nativeSha256(*data)}});
     }
     std::vector<fs::path> extra;
-    for(const auto& entry:fs::recursive_directory_iterator(cfg.nativeRoot))if(entry.is_regular_file()&&enginePath(entry.path().lexically_relative(cfg.nativeRoot).generic_string()))extra.push_back(entry.path());
+    for(const auto& entry:fs::recursive_directory_iterator(cfg.nativeRoot))if(entry.is_regular_file()){const auto relative=entry.path().lexically_relative(cfg.nativeRoot).generic_string();if(enginePath(relative)||privatePath(relative))extra.push_back(entry.path());}
     std::sort(extra.begin(),extra.end());
     for(const auto& path:extra){const auto data=read(path,maxFileBytes);if(!data||data->empty())fail("Incomplete embedded engine");digests.push_back({{"path",path.lexically_relative(cfg.nativeRoot).generic_string()},{"size",data->size()},{"sha256",nativeSha256(*data)}});}
     return nativeSha256(digests.dump());
@@ -291,7 +297,7 @@ private:
     std::vector<std::string> seen;size_t totalBytes=0;
     for(const auto& f:m.at("files")) {
       auto path=f.at("path").get<std::string>();
-      if((std::find(files().begin(),files().end(),path)==files().end()&&!enginePath(path)) || std::find(seen.begin(),seen.end(),path)!=seen.end() || !f.at("size").is_number_integer() || f.at("size").get<int64_t>()<1 || f.at("size").get<int64_t>()>int64_t(maxFileBytes)) fail("Invalid native manifest file");
+      if((std::find(files().begin(),files().end(),path)==files().end()&&!enginePath(path)&&!privatePath(path)) || std::find(seen.begin(),seen.end(),path)!=seen.end() || !f.at("size").is_number_integer() || f.at("size").get<int64_t>()<1 || f.at("size").get<int64_t>()>int64_t(maxFileBytes)) fail("Invalid native manifest file");
       totalBytes+=f.at("size").get<size_t>();if(totalBytes>512*1024*1024)fail("Native package exceeds size bound");
       checkHash(f.at("sha256").get<std::string>()); seen.push_back(path);
     }
@@ -335,8 +341,8 @@ private:
     for(const auto& e:fs::recursive_directory_iterator(root)) {
       const auto relative=e.path().lexically_relative(root).generic_string();
       if(e.is_directory()) {
-        if(relative!="assets"&&relative!="sce_module"&&relative!="sce_sys"&&relative!="emulation"&&!enginePath(relative))fail("Unexpected directory in native staging; files retained");
-      }else if(std::find(files().begin(),files().end(),relative)==files().end()&&!enginePath(relative))fail("Unexpected file in native staging; files retained");
+        if(relative!="assets"&&relative!="sce_module"&&relative!="sce_sys"&&relative!="emulation"&&!enginePath(relative)&&!privatePath(relative))fail("Unexpected directory in native staging; files retained");
+      }else if(std::find(files().begin(),files().end(),relative)==files().end()&&!enginePath(relative)&&!privatePath(relative))fail("Unexpected file in native staging; files retained");
     }
   }
   static void copyTree(const fs::path& from,const fs::path& to) {
@@ -402,7 +408,7 @@ inline std::string nativeHash(const std::string& bytes) { return nativeSha256(by
 inline std::string nativeTransactionId() { return NativeTransaction::randomHex(); }
 inline bool nativeFileAllowed(const std::string& path) {
   const auto& files=NativeTransaction::files();
-  return std::find(files.begin(),files.end(),path)!=files.end()||NativeTransaction::enginePath(path);
+  return std::find(files.begin(),files.end(),path)!=files.end()||NativeTransaction::enginePath(path)||NativeTransaction::privatePath(path);
 }
 inline void validateNativeManifest(const json& manifest) { NativeTransaction::validate(manifest); }
 inline std::string nativeRead(const fs::path& path, size_t limit) {

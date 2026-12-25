@@ -20,6 +20,7 @@
 #include "switch-home.hpp"
 #include "switch-preparation.hpp"
 #include "switch-source-settlement.hpp"
+#include "switch-provision.hpp"
 #include "installation-update.hpp"
 #include "service-updater-embedded.hpp"
 #include <chrono>
@@ -805,6 +806,7 @@ int main(int argc,char** argv) {
     umask(0077);signal(SIGPIPE,SIG_IGN);
     stage="creating working directories";
     fs::create_directories(paths.root/"automatic");fs::create_directories(paths.jobs);fs::create_directories(paths.extracted);fs::create_directories(paths.complete);
+    try{provisionBundledSwitchRuntime(paths.library/"PPSA99071",paths.root/"emulation/switch");}catch(const std::exception& error){std::cerr<<"Bundled Switch runtime not provisioned: "<<error.what()<<'\n';}
     stage="locking the manager";
     const auto lockPath=paths.root/"manager.lock";
     const int fd=open(lockPath.c_str(),O_WRONLY|O_CREAT|O_NOFOLLOW,0600);

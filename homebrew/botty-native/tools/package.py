@@ -36,6 +36,8 @@ def main():
             rel = p.relative_to(ROOT)
             if any(part in {'.deps','dist','build','__pycache__'} for part in rel.parts):
                 continue
+            if rel.parts[:2]==('assets','switch'):
+                continue
             if p.is_file():
                 archive.add(p, arcname='botty-native/'+str(rel), recursive=False)
         if embedded:

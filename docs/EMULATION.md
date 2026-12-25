@@ -65,6 +65,13 @@ registration and launch acceptance, which must be recorded before publishing.
 
 ## Private provisioning
 
+This fork also accepts the owner's private `keys/` and `firmware/` inside the
+native package, under `assets/switch/`. When the app title is present, the
+manager copies them once into `/data/botty/emulation/switch`, verifies their
+sizes and SHA-256 against the bundled receipt, and writes
+`private-runtime.json` only after the files are in place. Existing files are
+preserved. The upstream private Portal endpoint remains supported.
+
 The owner's existing `keys/` and `firmware/` are provisioned separately from the
 public app. Portal's `botty-switch.js` downloads a private manifest and its files
 from `/private/switch/`, verifies SHA-256 and sizes, preserves differing existing
