@@ -486,7 +486,7 @@ void consume(const botty::ActionResult& received) noexcept {
 // Submitting needs an idle worker in the same snapshot: a request that was still
 // running could otherwise finish just before submit and be reported as the new one.
 bool collectResult() noexcept {
-    botty::ActionResult latest=actionResult;bool busy=true;
+    static botty::ActionResult latest;latest=actionResult;bool busy=true;
     if(!network.read(connection,nullptr,&latest,&busy))return false;
     if(latest.revision!=actionResult.revision)consume(latest);
     return !exitRequested&&!busy;
@@ -1427,7 +1427,7 @@ bool draw(Canvas& c) noexcept {
     // The worker publishes result and busy under one gate. Consume that snapshot
     // before dispatching deferred input, so a toast reflects the finished request.
     const auto resultRevision=actionResult.revision;
-    botty::ActionResult receivedResult=actionResult;
+    static botty::ActionResult receivedResult;receivedResult=actionResult;
     bool inputNetworkBusy=false;
     const bool inputNetworkKnown=network.read(connection,nullptr,&receivedResult,&inputNetworkBusy);
     if(receivedResult.revision!=resultRevision)consume(receivedResult);
@@ -1761,7 +1761,7 @@ int main(int argc,char** argv) {
     botty::Command homeCommand;
     const auto homeRequest=botty::parseHomeLaunch(argc,argv,homeCommand);
     if(homeRequest==botty::HomeLaunch::valid){
-        const auto result=botty::performCommand(homeCommand);
+        static botty::ActionResult result;botty::performCommand(homeCommand,result);
         if(result.status==botty::ActionResult::Status::success&&result.launchPath[0]){
             (void)launchEmulation(result.launchPath.data(),false);
             notify(Toast::Kind::error,"Game could not start","The embedded engine refused to start. Open Emulation to try again.");

@@ -160,51 +160,51 @@ Connection probeConnection(Catalog* catalog) noexcept {
     if(out.status!=Probe::ready){out.url.fill(0);out.username.fill(0);out.password.fill(0);}
     return out;
 }
-ActionResult performCommand(const Command& command) noexcept {
-    ActionResult result;result.status=ActionResult::Status::failed;
+void performCommand(const Command& command,ActionResult& result) noexcept {
+    result.status=ActionResult::Status::failed;result.revision=0;result.message.fill(0);result.launchPath.fill(0);result.details.fill(0);
     const auto message=[&](const char* text){std::snprintf(result.message.data(),result.message.size(),"%s",text);};
     static std::array<char,131072> encoded;std::size_t length=0;
-    if(!encodeCommand(command,encoded.data(),encoded.size(),length)){message("Invalid action or input. Nothing was sent.");encoded.fill(0);return result;}
+    if(!encodeCommand(command,encoded.data(),encoded.size(),length)){message("Invalid action or input. Nothing was sent.");encoded.fill(0);return;}
     Response bootstrap;auto status=get("/api/bootstrap",{},bootstrap,platform::now()+5000000);
     FlatJSON json;
-    if(status!=Probe::ready||!json.parse(bootstrap.view())||json.number("apiVersion")!=1){message("Could not authenticate with Botty. Refresh and try again.");encoded.fill(0);return result;}
+    if(status!=Probe::ready||!json.parse(bootstrap.view())||json.number("apiVersion")!=1){message("Could not authenticate with Botty. Refresh and try again.");encoded.fill(0);return;}
     auto token=json.string("token");bool tokenValid=token.size()==32;for(char c:token)if(!((c>='a'&&c<='f')||(c>='0'&&c<='9')))tokenValid=false;
-    if(!tokenValid){message("Invalid service token. Nothing was sent.");encoded.fill(0);return result;}
+    if(!tokenValid){message("Invalid service token. Nothing was sent.");encoded.fill(0);return;}
     static Response<65537> response;response.status=0;response.length=0;bool sent=false;
     const auto timeout=command.operation==Operation::releaseDetails?60000000LL:15000000LL;
     status=get(actionPath(command.operation),token,response,platform::now()+timeout,{encoded.data(),length},&sent);
     encoded.fill(0);
-    if(status!=Probe::ready){result.status=sent?ActionResult::Status::uncertain:ActionResult::Status::failed;message(sent?"Response lost. Check the refreshed state before trying again; this request will not be repeated automatically.":"Could not connect to Botty. Nothing was sent.");return result;}
+    if(status!=Probe::ready){result.status=sent?ActionResult::Status::uncertain:ActionResult::Status::failed;message(sent?"Response lost. Check the refreshed state before trying again; this request will not be repeated automatically.":"Could not connect to Botty. Nothing was sent.");return;}
     if(command.operation==Operation::releaseDetails){
         if(response.status!=200){
             std::array<char,512> error{};const bool valid=responseObject(response.view(),error);
             message(valid&&error[0]?error.data():"No release description is available for this source.");
-            return result;
+            return;
         }
-        if(response.length==0||response.length>=result.details.size()){message("Release description is empty or too long.");return result;}
+        if(response.length==0||response.length>=result.details.size()){message("Release description is empty or too long.");return;}
         std::copy_n(response.body.data(),response.length,result.details.begin());
         result.details[response.length]=0;
         result.status=ActionResult::Status::success;
-        return result;
+        return;
     }
     std::array<char,512> error{};const bool valid=responseObject(response.view(),error);
-    if(response.status!=200&&response.status!=202){message(valid&&error[0]?error.data():response.status==403?"Access expired. Refresh and try again.":"Botty rejected this request.");return result;}
-    if(!valid){result.status=ActionResult::Status::uncertain;message("Invalid confirmation. Check the refreshed state before trying again.");return result;}
-    if(error[0]){message(error.data());return result;}
+    if(response.status!=200&&response.status!=202){message(valid&&error[0]?error.data():response.status==403?"Access expired. Refresh and try again.":"Botty rejected this request.");return;}
+    if(!valid){result.status=ActionResult::Status::uncertain;message("Invalid confirmation. Check the refreshed state before trying again.");return;}
+    if(error[0]){message(error.data());return;}
     if(command.operation==Operation::nativeUpdate){
         bool accepted=json.parse(response.view())&&json.number("apiVersion")==1&&json.string("scope")=="installation"&&json.string("status")=="queued"&&validNativeVersion(json.string("version"))&&json.string("version")>=nativeVersion&&validServiceVersion(json.string("serviceVersion"));
         if(command.serviceVersion[0]&&!serviceVersionAtLeast(json.string("serviceVersion"),command.serviceVersion.data()))accepted=false;
         const auto transaction=json.string("transaction");if(transaction.size()!=32)accepted=false;
         for(char c:transaction)if(!((c>='a'&&c<='f')||(c>='0'&&c<='9')))accepted=false;
         if(!accepted){
-        result.status=ActionResult::Status::uncertain;message("Update confirmation was incomplete. Keep Botty+ open and check its update status before retrying.");return result;
+        result.status=ActionResult::Status::uncertain;message("Update confirmation was incomplete. Keep Botty+ open and check its update status before retrying.");return;
         }
     }
     if((command.operation==Operation::emulationLaunch||command.operation==Operation::emulationConfigure)&&!emulationLaunchResponse(response.view(),result.launchPath)){
-        message("Invalid emulator launch confirmation. Refresh and try again.");return result;
+        message("Invalid emulator launch confirmation. Refresh and try again.");return;
     }
     if(command.operation==Operation::emulationHome&&!emulationHomeResponse(response.view())){
-        result.status=ActionResult::Status::uncertain;message("Invalid shortcut confirmation. Refresh Emulation before trying again.");return result;
+        result.status=ActionResult::Status::uncertain;message("Invalid shortcut confirmation. Refresh Emulation before trying again.");return;
     }
     result.status=ActionResult::Status::success;
     switch(command.operation){
@@ -233,6 +233,11 @@ ActionResult performCommand(const Command& command) noexcept {
     case Operation::remove:message("Extraction deleted. Original downloads and archive volumes were kept.");break;
     default:break;
     }
+    return;
+}
+ActionResult performCommand(const Command& command) noexcept {
+    ActionResult result;
+    performCommand(command,result);
     return result;
 }
 bool Network::submit(const Command& command) noexcept {
@@ -296,19 +301,19 @@ void* Network::progressWorker(void* context) noexcept {
 }
 void* Network::worker(void* context) noexcept {
     auto& self=*static_cast<Network*>(context);
-    bool checkingDeletion=false;ActionResult deletionResult;
+    bool checkingDeletion=false;static ActionResult deletionResult;
     Operation deletionOperation=Operation::removeLibrary;
     std::array<char,96> deletionId{};
     while(!self.stop_.load()) {
         if(self.retry_.exchange(false))self.publish(Connection{});
         static Catalog next;
-        bool acted=false;ActionResult result;
+        bool acted=false;static ActionResult result;
         if(self.queued_.exchange(false)) {
             static Command command;
             while(self.gate_.test_and_set(std::memory_order_acquire))platform::sleep(1000);
             command=self.pending_;self.pending_=Command{};
             self.gate_.clear(std::memory_order_release);
-            result=performCommand(command);acted=true;
+            performCommand(command,result);acted=true;
             if((command.operation==Operation::removeTorrent||command.operation==Operation::removeLibrary)&&result.status==ActionResult::Status::uncertain){
                 // The service may still hold its catalog lock while unlinking.
                 // Keep the operation visible until a fresh state arrives. Never

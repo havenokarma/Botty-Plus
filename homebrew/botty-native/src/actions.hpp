@@ -24,6 +24,7 @@ struct ActionResult {
 const char* operationLabel(Operation) noexcept;
 const char* actionPath(Operation) noexcept;
 bool encodeCommand(const Command&,char*,std::size_t,std::size_t&) noexcept;
+void performCommand(const Command&,ActionResult&) noexcept;
 ActionResult performCommand(const Command&) noexcept;
 const char* unavailable(Operation,const Entry*,const Catalog&) noexcept;
 // Quick actions for one entry (0 download, 1 Activity job, 2 Library game),
