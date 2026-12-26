@@ -27,9 +27,10 @@ on port 8088 using the saved Botty credentials. Ports 51414 and 8088 serve peers
 and the web UI respectively; port 9091 is no longer used.
 
 The configuration requests up to 200 peer addresses. Downloading torrents
-allow up to 50 connections each, with a target of 20; completed torrents use
-a separate 20-peer seeding limit so several active downloads do not exhaust the
-PS5 descriptor budget. rTorrent replenishes peers automatically
+allow up to 300 connections each, with a target of 100; completed torrents use
+a separate 100-peer seeding limit. The PS5 entry point logs and raises
+RLIMIT_NOFILE to its hard limit (13952 on the tested console) and caps the
+file cache at 256 descriptors. rTorrent replenishes peers automatically
 when connections and available addresses fall below its target, respecting each
 tracker's announce minimum. A private tracker can impose a one-hour minimum;
 the displayed seeder count is not a guarantee of reachable or fast peers.
@@ -174,7 +175,7 @@ multifile torrent to prevent other services from opening files. Live firmware
 13.00 reproduced `EMFILE` in the browser and ShadowMount's `/dev/lvdctl` open;
 ShadowMount then shut down and native titles could not launch.
 
-The default engine entry point caps the torrent file cache at 64 and applies
+The engine entry point caps the torrent file cache at 256 and applies
 socket allocation before importing the state configuration and opening SCGI.
 It reapplies the allocation after import, before restoring session torrents.
 This also protects in-app updates launched by older managers that retain an

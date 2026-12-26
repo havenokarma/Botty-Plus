@@ -1,6 +1,7 @@
 #pragma once
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <cstdio>
@@ -33,6 +34,28 @@ static int botty_rtorrent_init(int& argc, char**& argv) {
         return 1;
     }
     fprintf(stderr, "Botty rTorrent payload entered (pid %d)\n", getpid());
+    {
+        struct rlimit limit{};
+        if (getrlimit(RLIMIT_NOFILE, &limit) == 0) {
+            fprintf(stderr, "Botty rTorrent fd limit: soft=%llu hard=%llu\n",
+                    static_cast<unsigned long long>(limit.rlim_cur),
+                    static_cast<unsigned long long>(limit.rlim_max));
+            const rlim_t old_hard = limit.rlim_max;
+            const rlim_t target = old_hard < 8192 ? 8192 : old_hard;
+            limit.rlim_cur = target;
+            limit.rlim_max = target;
+            if (setrlimit(RLIMIT_NOFILE, &limit) != 0) {
+                limit.rlim_cur = old_hard;
+                limit.rlim_max = old_hard;
+                (void)setrlimit(RLIMIT_NOFILE, &limit);
+                fprintf(stderr, "Botty rTorrent fd limit stays at hard limit %llu\n",
+                        static_cast<unsigned long long>(old_hard));
+            } else {
+                fprintf(stderr, "Botty rTorrent fd limit raised to %llu\n",
+                        static_cast<unsigned long long>(target));
+            }
+        }
+    }
     // Every invocation holds the kernel lock, including supervised launches.
     // Unlike a PID file, flock is released on exit and survives PID reuse safely.
     if (argc > 1) return 0;
@@ -44,7 +67,7 @@ static int botty_rtorrent_init(int& argc, char**& argv) {
     // Older managers preserve state/rtorrent.rc during an in-app update. Apply
     // the revision's allocation before importing it (and opening SCGI), then
     // reapply it before upstream restores sessions even if the config overrides it.
-    static char allocation[] = "system.sockets.files.max_alloc.set=64,system.sockets.adjust_alloc=";
+    static char allocation[] = "system.sockets.files.max_alloc.set=256,system.sockets.adjust_alloc=";
     static char* arguments[] = {name, ignore, option, allocation, option, config, option, allocation, nullptr};
     argc = 8;
     argv = arguments;
