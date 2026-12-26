@@ -10,7 +10,7 @@
 #include "rest-mode.hpp"
 #include "rest-companion.hpp"
 #include "rest-network.hpp"
-#define CPPHTTPLIB_THREAD_POOL_COUNT 3
+#define CPPHTTPLIB_THREAD_POOL_COUNT 16
 #include "httplib.h"
 #include "library-transfer.hpp"
 #include "compressor.hpp"
