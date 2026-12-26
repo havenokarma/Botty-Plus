@@ -21,9 +21,9 @@ pieces.hash.on_completion.set = false
 # Ask for a larger initial batch: private trackers may require an hour before
 # another announce. Keep a bounded connection budget for concurrent downloads.
 trackers.numwant.set = 200
-throttle.min_peers.normal.set = 100
-throttle.max_peers.normal.set = 200
-throttle.max_peers.seed.set = 50
+throttle.min_peers.normal.set = 20
+throttle.max_peers.normal.set = 50
+throttle.max_peers.seed.set = 20
 network.http.cacert.set = /data/botty/rtorrent/state/cacert.pem
 log.open_file = botty, /data/botty/rtorrent/state/rtorrent.log
 log.add_output = info, botty
