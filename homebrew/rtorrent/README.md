@@ -27,10 +27,11 @@ on port 8088 using the saved Botty credentials. Ports 51414 and 8088 serve peers
 and the web UI respectively; port 9091 is no longer used.
 
 The configuration requests up to 200 peer addresses. Downloading torrents
-allow up to 300 connections each, with a target of 100; completed torrents use
-a separate 100-peer seeding limit. The PS5 entry point logs and raises
-RLIMIT_NOFILE to its hard limit (13952 on the tested console) and caps the
-file cache at 256 descriptors. rTorrent replenishes peers automatically
+allow up to 100 connections each, with a target of 50; completed torrents use
+a separate 50-peer seeding limit. Upload is capped at 2,500,000 bytes/s so
+seeding leaves headroom for downloads on the console link. The PS5 entry point
+logs and raises RLIMIT_NOFILE to its hard limit (13952 on the tested console)
+and caps the file cache at 256 descriptors. rTorrent replenishes peers automatically
 when connections and available addresses fall below its target, respecting each
 tracker's announce minimum. A private tracker can impose a one-hour minimum;
 the displayed seeder count is not a guarantee of reachable or fast peers.

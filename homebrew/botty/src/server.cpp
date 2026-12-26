@@ -5,6 +5,7 @@
 #include "operations.hpp"
 #include "search.hpp"
 #include "rtorrent.hpp"
+#include "rtorrent-watchdog.hpp"
 #include "remote.hpp"
 #include "rest-mode.hpp"
 #include "rest-companion.hpp"
@@ -847,6 +848,7 @@ int main(int argc,char** argv) {
     }catch(const std::exception& e){remoteError=e.what();}
     nativeUpdater->start();
     if(remote)remote->start();
+    auto rtorrentWatchdog=std::make_unique<RtorrentWatchdog>();
     stage="creating HTTP server";
     RestCompanionAuthorization restAuthorization(paths.root);
     auto restDiagnostics=std::make_shared<RestModeDiagnostics>(paths.root);
