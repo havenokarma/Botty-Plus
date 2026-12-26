@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 let token='',state=null,tab='all',busy=false,modalAction=null,lastFocus=null,modalOpened=0,processingTasks=[],processingUnavailable=false;
 const size=bytes=>{if(!Number.isFinite(bytes))return 'Unknown';for(const unit of ['B','KiB','MiB','GiB','TiB']){if(bytes<1024||unit==='TiB')return bytes.toFixed(unit==='B'?0:1)+' '+unit;bytes/=1024;}};
 function node(tag,text,cls){const element=document.createElement(tag);if(text!==undefined)element.textContent=text;if(cls)element.className=cls;return element;}
-async function api(path,body){const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{'X-Botty-Token':token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});const result=await response.json();if(!response.ok)throw Error(result.error||'Request failed');return result;}
+async function api(path,body,retry=true){const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{'X-Botty-Token':token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});const result=await response.json();if(!response.ok){if(response.status===403&&path!=='/api/bootstrap'&&retry){token=(await api('/api/bootstrap',undefined,false)).token;return api(path,body,false);}throw Error(result.error||'Request failed');}return result;}
 function restModeText(mode){
  if(mode?.status==='active'&&mode.active)return 'Rest mode enabled for background services.';
  if(mode?.status==='failed'||mode?.status==='expired')return 'Rest-mode maintenance unavailable. Keep your PS5 awake.';
