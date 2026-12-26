@@ -70,9 +70,9 @@ def control_nca(base, name, version):
     out[0x400:0x600]=fs;out[0x280:0x2a0]=hashlib.sha256(fs).digest()
     return bytes(out)
 
-def package(kind='game', version=0, base=0x0100000000000000, corrupt=False, missing_delta=False, empty=False, duplicate=False, extra_nca=False, corrupt_metadata=False, wrong_program_id=False, wrong_meta_id=False, id_offset=0, update_program_uses_patch_id=False, dlc_content_type=5, display=None):
+def package(kind='game', version=0, base=0x0100000000000000, corrupt=False, missing_delta=False, empty=False, duplicate=False, extra_nca=False, corrupt_metadata=False, wrong_program_id=False, wrong_meta_id=False, id_offset=0, update_program_uses_patch_id=False, dlc_content_type=5, display=None, program_size=4096):
     title=base if kind=='game' else base+0x800 if kind=='update' else base+0x1001
-    program=bytearray(4096)
+    program=bytearray(program_size)
     program[0x200:0x204]=b'NCA3';program[0x205]=dlc_content_type if kind in ('dlc','unlocker') else 0
     program_base=base if kind=='update' and not update_program_uses_patch_id else title
     struct.pack_into('<QQ',program,0x208,len(program),program_base+id_offset+(0x4000 if wrong_program_id else 0))
@@ -115,6 +115,46 @@ def package(kind='game', version=0, base=0x0100000000000000, corrupt=False, miss
     if extra_nca:
         other=program.copy();other[-1]^=2
         files.append((hashlib.sha256(other).digest()[:16].hex()+'.nca',bytes(other)))
+    return partition(files)
+
+
+def _zstd_compress(data):
+    import ctypes as c
+    import ctypes.util
+    lib=c.CDLL(ctypes.util.find_library('zstd') or 'libzstd.so.1')
+    lib.ZSTD_compressBound.argtypes=[c.c_size_t];lib.ZSTD_compressBound.restype=c.c_size_t
+    lib.ZSTD_compress.argtypes=[c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t,c.c_int];lib.ZSTD_compress.restype=c.c_size_t
+    lib.ZSTD_isError.argtypes=[c.c_size_t];lib.ZSTD_isError.restype=c.c_uint
+    bound=lib.ZSTD_compressBound(len(data));out=c.create_string_buffer(bound)
+    written=lib.ZSTD_compress(out,bound,data,len(data),3)
+    assert not lib.ZSTD_isError(written)
+    return out.raw[:written]
+
+def ncz(plain, block=None):
+    """Wrap one NCA as an NCZ; block=None uses the legacy zstd stream layout."""
+    header=plain[:0x4000];payload=plain[0x4000:];assert payload
+    section=struct.pack('<QQQQ',0x4000,len(payload),1,0)+bytes(32)
+    prefix=header+b'NCZSECTN'+struct.pack('<Q',1)+section
+    if block is None:return prefix+_zstd_compress(payload)
+    block_size=1<<block
+    chunks=[payload[i:i+block_size] for i in range(0,len(payload),block_size)]
+    packed=[]
+    for chunk in chunks:
+        compressed=_zstd_compress(chunk)
+        packed.append(compressed if len(compressed)<len(chunk) else chunk)
+    head=b'NCZBLOCK'+bytes([2,1,0,block])+struct.pack('<IQ',len(packed),len(payload))+b''.join(struct.pack('<I',len(x)) for x in packed)
+    return prefix+head+b''.join(packed)
+
+def nsz_of_nsp(nsp, block=None):
+    count,strings=struct.unpack_from('<II',nsp,4);data_at=16+count*24+strings
+    files=[]
+    for i in range(count):
+        off,size,name_off=struct.unpack_from('<QQI',nsp,16+i*24)
+        start=16+count*24+name_off;name=nsp[start:nsp.index(0,start)].decode()
+        data=nsp[data_at+off:data_at+off+size]
+        if name.endswith('.nca') and not name.endswith('.cnmt.nca') and len(data)>0x4000:
+            files.append((name[:-4]+'.ncz',ncz(data,block)))
+        else:files.append((name,data))
     return partition(files)
 
 def xci(include_update=False):

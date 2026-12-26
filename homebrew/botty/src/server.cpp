@@ -419,7 +419,7 @@ json startExtraction(const json& request, bool automatic=false) {
 json emulationState(const json& downloads);
 bool switchTorrent(const json& torrent){
  if(torrent.value("emulationContent",false)||torrent.value("platform",std::string{})=="switch")return true;
- for(const auto& file:torrent.value("files",json::array()))if(Emulation::supported(fs::path(file.at("name").get<std::string>())))return true;
+ for(const auto& file:torrent.value("files",json::array()))if(Emulation::importable(fs::path(file.at("name").get<std::string>())))return true;
  const auto hash=torrent.value("hashString",std::string{});if(!std::regex_match(hash,std::regex("[a-fA-F0-9]{40}")))return false;
  try{const auto file=paths.root/"automatic"/(torrent.value("remote",false)?"remote-"+std::to_string(torrent.at("id").get<int>())+".json":hash+".json");return json::parse(readText(file,16384)).value("platform",std::string{})=="switch";}catch(...){return false;}
 }
@@ -498,7 +498,7 @@ json emulationState(const json& downloads) {
       for(const auto& file:torrent.at("files")) {
         if(state["entries"].size()>=256)return state;
         const auto name=safeRelative(file.at("name").get<std::string>());
-        if(!Emulation::supported(name)||file.value("bytesCompleted",uint64_t(0))!=file.at("length").get<uint64_t>())continue;
+        if(!Emulation::importable(name)||file.value("bytesCompleted",uint64_t(0))!=file.at("length").get<uint64_t>())continue;
         try{auto item=Emulation::entry(base,base/name,"download");if(item.at("size")!=file.at("length"))continue;item["torrentId"]=torrent.at("id");state["entries"].push_back(item);}catch(...){}
       }
     }catch(...){}
@@ -947,7 +947,7 @@ int main(int argc,char** argv) {
         torrent["packageContent"]=!torrent.value("remote",false)&&packageTorrent(torrent);
         torrent["packageInstalled"]=packageInstaller&&packageInstaller->installed(torrent.value("hashString",std::string{}));
         if(switchTorrent(torrent))torrent["emulationContent"]=true;
-        for(const auto& f:torrent.value("files",json::array()))if(Emulation::supported(fs::path(f.at("name").get<std::string>())))torrent["emulationContent"]=true;
+        for(const auto& f:torrent.value("files",json::array()))if(Emulation::importable(fs::path(f.at("name").get<std::string>())))torrent["emulationContent"]=true;
         bool loose=false;for(const auto& f:torrent.value("files",json::array())){const fs::path name=f.at("name").get<std::string>();const auto ext=asciiLower(name.extension().string());loose|=ext==".exfat"||ext==".ffpkg"||ext==".ffpfs"||ext==".ffpfsc"||(name.filename()=="param.json"&&name.parent_path().filename()=="sce_sys");}
         torrent["looseContent"]=loose&&archiveSets(torrent).empty()&&(!packageTorrent(torrent)||torrent.value("remote",false));
         std::string notes;

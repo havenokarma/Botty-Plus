@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import zipfile
 import struct
-from switch_fixtures import package,xci
+from switch_fixtures import package,xci,nsz_of_nsp
 from make_fixtures import single
 ROOT=Path(__file__).resolve().parents[1]
 BINARY=ROOT/'build/botty-switch-prepare'
@@ -65,6 +65,12 @@ with tempfile.TemporaryDirectory(prefix='botty-switch-pipeline-') as tmp:
     assert {f['metadata']['type'] for f in second['files'] if 'metadata' in f}=={'game','update','dlc'}
     (root/'Corrupt.nsp').write_bytes(package(corrupt=True));assert 'SHA-256' in run(root,['Corrupt.nsp'],False)
     (root/'Delta.nsp').write_bytes(package('update',missing_delta=True));assert run(root,['Delta.nsp'])['files'][0]['metadata']['omittedDeltaFragments']==1
+    (root/'Stream.nsz').write_bytes(nsz_of_nsp(package(program_size=0x21000+1000)))
+    stream=run(root,['Stream.nsz'])['files'][0];assert stream['metadata']['type']=='game' and stream['name'].endswith('.nsp'),stream
+    (root/'Block.nsz').write_bytes(nsz_of_nsp(package(program_size=0x21000+1000),block=14))
+    block=run(root,['Block.nsz'])['files'][0];assert block['metadata']['type']=='game' and block['name'].endswith('.nsp'),block
+    with zipfile.ZipFile(root/'nsz-in-zip.zip','w',zipfile.ZIP_DEFLATED) as z:z.writestr('Nested/Stream.nsz',nsz_of_nsp(package(program_size=0x21000)))
+    assert run(root,['nsz-in-zip.zip'])['files'][0]['metadata']['type']=='game'
     (root/'NoProgram.nsp').write_bytes(package('game',missing_delta=True));run(root,['NoProgram.nsp'],False)
     for label,options,message in [('ProgramIdentity',dict(wrong_program_id=True),'program identity'),('MetaIdentity',dict(wrong_meta_id=True),'title identity'),('MetadataHash',dict(corrupt_metadata=True),'Metadata SHA-256'),('Empty',dict(empty=True),'required program'),('Duplicate',dict(duplicate=True),'Duplicate CNMT'),('Extra',dict(extra_nca=True),'Unreferenced NCA')]:
         path=root/(label+'.nsp');path.write_bytes(package(**options));assert message in run(root,[path.name],False)

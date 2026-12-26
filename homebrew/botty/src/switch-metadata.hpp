@@ -171,7 +171,8 @@ inline json inspectSwitchMetadataImpl(const fs::path& file,const SwitchKeys& key
     const auto at=switchLE(fs+0x30+layer*16,8),size=switchLE(fs+0x38+layer*16,8);
     if(!size||size>(contentHashes?16u*1024*1024:1024*1024)||at>end-start||size>end-start-at)throw std::runtime_error("Invalid metadata hash layer bounds");
     for(const auto& previous:hashLayers)if(at<previous.first+previous.second.size()&&previous.first<at+size)throw std::runtime_error("Overlapping metadata hash layers");
-    if(check)check();hashLayers.emplace_back(at,readSection(at,size_t(size)));
+    if(check)check();
+    hashLayers.emplace_back(at,readSection(at,size_t(size)));
    }
    const auto master=switchDigest(hashLayers[0].second.data(),hashLayers[0].second.size());
    if(CRYPTO_memcmp(master.data(),fs+8,32))throw std::runtime_error("Metadata SHA-256 master hash mismatch");
@@ -179,7 +180,8 @@ inline json inspectSwitchMetadataImpl(const fs::path& file,const SwitchKeys& key
     const auto& table=hashLayers[layer-1].second;const auto& bytes=hashLayers[layer].second;
     if((bytes.size()+blockSize-1)/blockSize>table.size()/32)throw std::runtime_error("Metadata hash table is incomplete");
     for(size_t at=0,index=0;at<bytes.size();at+=size_t(blockSize),++index){
-     if(check)check();const auto digest=switchDigest(bytes.data()+at,std::min<size_t>(size_t(blockSize),bytes.size()-at));
+     if(check)check();
+     const auto digest=switchDigest(bytes.data()+at,std::min<size_t>(size_t(blockSize),bytes.size()-at));
      if(CRYPTO_memcmp(digest.data(),table.data()+index*32,32))throw std::runtime_error("Metadata SHA-256 data hash mismatch");
     }
    }

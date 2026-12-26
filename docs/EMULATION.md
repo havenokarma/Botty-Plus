@@ -34,7 +34,7 @@ Available files for copying into the standalone library. The old folders,
 configuration, games and saves are not moved or deleted. Saves are not migrated
 automatically.
 Inventory is bounded to 256 files, 4096 entries and eight nested levels; symlinks
-are rejected. NSP/XCI structure, archive CRC, encrypted CNMT metadata and required content hashes are checked. NSZ/XCZ remain unsupported. This is not Nintendo signature verification.
+are rejected. NSP/XCI structure, archive CRC, encrypted CNMT metadata and required content hashes are checked. NSZ releases (legacy zstd streams and NCZBLOCK, including encrypted sections) are decompressed to NSP during preparation; XCZ remains unsupported. This is not Nintendo signature verification.
 
 ## PS5 home-screen shortcuts
 

@@ -223,18 +223,21 @@ public:
   static bool supported(const fs::path& path) {
     const auto ext=asciiLower(path.extension().string());return ext==".nsp"||ext==".xci";
   }
+  static bool importable(const fs::path& path) {
+    const auto ext=asciiLower(path.extension().string());return ext==".nsp"||ext==".xci"||ext==".nsz";
+  }
   static std::array<uint64_t,4> sourceIdentity(const fs::path& path) {
     struct stat info{};
     if(::lstat(path.c_str(),&info)||!S_ISREG(info.st_mode))throw std::runtime_error("Emulator source is no longer a regular file");
     return {{uint64_t(info.st_dev),uint64_t(info.st_ino),uint64_t(info.st_size),uint64_t(fs::last_write_time(path).time_since_epoch().count())}};
   }
   static void validate(const fs::path& path) {
-    if(!supported(path)||!fs::is_regular_file(fs::symlink_status(path)))throw std::runtime_error("Select a regular NSP or XCI file");
+    if(!importable(path)||!fs::is_regular_file(fs::symlink_status(path)))throw std::runtime_error("Select a regular NSP, NSZ or XCI file");
     std::ifstream file(path,std::ios::binary);char header[4]{};
     const bool xci=asciiLower(path.extension().string())==".xci";
     if(xci)file.seekg(0x100);
     file.read(header,4);
-    if(!file||std::string(header,4)!=(xci?"HEAD":"PFS0"))throw std::runtime_error("Invalid NSP/XCI header; file kept unchanged");
+    if(!file||std::string(header,4)!=(xci?"HEAD":"PFS0"))throw std::runtime_error("Invalid NSP/NSZ/XCI header; file kept unchanged");
   }
   static json entry(const fs::path& base,const fs::path& file,const std::string& kind) {
     const auto checked=containedExisting(base,file);validate(checked);

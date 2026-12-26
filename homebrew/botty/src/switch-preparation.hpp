@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "switch-metadata.hpp"
+#include "switch-nsz.hpp"
 #include "switch-release.hpp"
 #include "zip.hpp"
 #include "storage.hpp"
@@ -9,6 +10,7 @@ inline void requireSwitchJsonSize(const json& value,size_t limit,const char* mes
  if(value.dump(2).size()+1>limit)throw std::runtime_error(message);
 }
 
+inline bool switchContainerFile(const fs::path& path){const auto ext=asciiLower(path.extension().string());return ext==".nsp"||ext==".xci"||ext==".nsz";}
 inline std::vector<std::string> switchArchiveSets(const json& files){
  std::vector<std::string> out;
  for(const auto& f:files){const auto name=f.at("name").get<std::string>(),lower=asciiLower(name),ext=fs::path(lower).extension().string();
@@ -69,7 +71,7 @@ inline json prepareSwitchFiles(const fs::path& root,const json& files,const fs::
  for(auto it=fs::recursive_directory_iterator(folder);it!=fs::recursive_directory_iterator();++it){if(++count>65536||it.depth()>12||it->is_symlink()||(!it->is_regular_file()&&!it->is_directory()))throw std::runtime_error("Unsafe or excessive extracted Switch files");
  if(!it->is_regular_file())continue;
  const auto ext=asciiLower(it->path().extension().string());
- if(ext==".nsp"||ext==".xci")candidates.push_back({it->path(),false});
+ if(switchContainerFile(it->path()))candidates.push_back({it->path(),false});
  else if(ext==".nfo")note(it->path());
  extracted.push_back({{"name",it->path().lexically_relative(folder).generic_string()}});
  }
@@ -77,7 +79,7 @@ inline json prepareSwitchFiles(const fs::path& root,const json& files,const fs::
  };
  for(const auto& f:files){const auto path=root/safeRelative(f.at("name"));
  const auto ext=asciiLower(path.extension().string());
- if(ext==".nsp"||ext==".xci")candidates.push_back({path,true});
+ if(switchContainerFile(path))candidates.push_back({path,true});
  else if(ext==".nfo")note(path);
   else if(path.filename().string().size()>11&&path.filename().string().substr(path.filename().string().size()-11)==".botty.json"){
    const auto m=json::parse(readText(path,65536));
@@ -86,8 +88,20 @@ inline json prepareSwitchFiles(const fs::path& root,const json& files,const fs::
   }
  }
  for(const auto& name:switchArchiveSets(files))unpack(root/safeRelative(name),0);
- if(candidates.empty())throw std::runtime_error("No NSP/XCI found after extraction. NSZ/XCZ, tickets and executable installers are not importable Switch games.");
+ if(candidates.empty())throw std::runtime_error("No NSP, NSZ or XCI found after extraction. Tickets and executable installers are not importable Switch games.");
  if(candidates.size()>256)throw std::runtime_error("Too many Switch containers in one download");
+ unsigned converted=0;
+ for(auto& candidate:candidates){
+  check();
+  const auto ext=asciiLower(candidate.path.extension().string());
+  if(ext!=".nsz")continue;
+  const auto folder=output/("converted-"+std::to_string(++converted));
+  if(!fs::create_directory(folder))throw std::runtime_error("Cannot create decompression staging");
+  const auto target=folder/(candidate.path.stem().string()+".nsp");
+  report({"Decompressing Switch release",candidate.path.filename().string(),0,0});
+  decompressNszToNsp(candidate.path,target,report,check);
+  candidate.path=target;candidate.loose=false;
+ }
  uint64_t looseBytes=0;for(const auto& candidate:candidates)if(candidate.loose){const auto n=fs::file_size(candidate.path);if(n>UINT64_MAX-looseBytes)throw std::runtime_error("Switch size overflow");looseBytes+=n;}const auto space=freeBytes(output);if(space<512ULL*1024*1024||looseBytes>space-512ULL*1024*1024)throw std::runtime_error("Not enough free space to preserve downloads and import Switch content");
  SwitchKeys keys(keyFile);
  json results=json::array();
@@ -125,6 +139,7 @@ inline json prepareSwitchFiles(const fs::path& root,const json& files,const fs::
  }
  check();
  for(unsigned archive=1;archive<=archives;++archive)deleteGameDirectory(output,"archive-"+std::to_string(archive));
+ for(unsigned index=1;index<=converted;++index)try{fs::remove(output/("converted-"+std::to_string(index)));}catch(...){}
  json receipt={{"schema",1},{"platform","switch"},{"files",inventory}};
  requireSwitchJsonSize(json{{"schema",1},{"status","complete"},{"receipt",receipt}},1024*1024-4096,"Switch batch receipt exceeds the supported size; prepare fewer titles");
  writeJson(output/"prepared.json",receipt);
